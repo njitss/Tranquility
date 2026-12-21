@@ -29,6 +29,7 @@ import type {
   PreviewBookReader,
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public ready = true;
@@ -246,6 +247,7 @@ describe("Main speech seam pronunciation rewrite", () => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-pronunciation-main-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update(createMockProviderSettings());
     const workerClient = new FakeWorkerClient();
     workerClient.ready = options.ready ?? true;
     workerClient.providers = options.providers ?? [];

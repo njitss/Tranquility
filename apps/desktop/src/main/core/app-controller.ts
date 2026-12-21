@@ -45,6 +45,7 @@ import {
   type UpdateCustomVoiceRequest,
   type VoiceDesignPreviewRequest,
   type VoiceDesignPreviewResponse,
+  resolveEffectiveNarrationSettings,
   resolveNativeThemeSource,
 } from "@tranquility/shared";
 import type {
@@ -613,6 +614,31 @@ export class AppController {
     return this.getState();
   }
 
+  private async migrateLegacyMockTtsSettings(providers: ProvidersResponse): Promise<void> {
+    if (
+      providers.tts.length === 0 ||
+      providers.tts.some((provider) => provider.id === "mock-tts")
+    ) {
+      return;
+    }
+    const current = this.settingsStore.get().tts;
+    if (current.providerId !== "mock-tts") {
+      return;
+    }
+    const resolved = resolveEffectiveNarrationSettings({
+      override: null,
+      global: current,
+      providers: providers.tts,
+    });
+    await this.updateSettings({
+      tts: {
+        providerId: resolved.providerId,
+        modelId: resolved.modelId,
+        voiceId: resolved.voiceId,
+      },
+    });
+  }
+
   async refreshWorker(): Promise<DesktopAppState> {
     const permissions = await this.adapters.permissions.checkPermissions();
     const seq = ++this.providersSeq;
@@ -627,6 +653,9 @@ export class AppController {
         ...(seq === this.providersSeq ? { providers } : {}),
         permissions,
       });
+      if (seq === this.providersSeq) {
+        await this.migrateLegacyMockTtsSettings(providers);
+      }
     } catch {
       this.setState({
         workerConnected: false,
@@ -643,6 +672,7 @@ export class AppController {
     const providers = await this.workerClient.listProviders();
     if (seq === this.providersSeq) {
       this.setState({ providers });
+      await this.migrateLegacyMockTtsSettings(providers);
     }
     this.refreshTtsPlaybackConfig();
     return providers;

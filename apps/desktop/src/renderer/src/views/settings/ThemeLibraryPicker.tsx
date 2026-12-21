@@ -1,4 +1,4 @@
-import { Icon, Plus, cn } from "@tranquility/design-system";
+import { Button, Icon, Plus, cn } from "@tranquility/design-system";
 import type { RefObject } from "react";
 
 export interface ThemeLibraryPickerProps<Theme extends { id: string; name: string }> {
@@ -39,7 +39,9 @@ export function ThemeLibraryPicker<Theme extends { id: string; name: string }>({
           themes.map((theme) => {
             const pressed = isPressed(theme);
             return (
-              <button
+              <Button
+                size="unstyled"
+                variant="utility"
                 key={theme.id}
                 type="button"
                 aria-pressed={pressed}
@@ -57,12 +59,14 @@ export function ThemeLibraryPicker<Theme extends { id: string; name: string }>({
                   aria-hidden="true"
                 />
                 <span>{theme.name}</span>
-              </button>
+              </Button>
             );
           })
         )}
       </fieldset>
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         ref={newThemeButtonRef}
         type="button"
         onClick={onNewTheme}
@@ -71,7 +75,7 @@ export function ThemeLibraryPicker<Theme extends { id: string; name: string }>({
       >
         <Icon icon={Plus} size="xs" />
         <span>New Theme</span>
-      </button>
+      </Button>
     </div>
   );
 }
