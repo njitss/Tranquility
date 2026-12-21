@@ -159,6 +159,72 @@ test("fails when Python branch coverage data is absent instead of treating it as
   assert.match(result.errors[0], /branch coverage is disabled/);
 });
 
+test("fails when Python line coverage data is missing", () => {
+  const config = {
+    modules: [
+      {
+        category: "Test",
+        runtime: "python",
+        path: "services/inference/src/tranquility_inference/example.py",
+        lines: 90,
+        branches: 80,
+      },
+    ],
+  };
+  const result = evaluateCriticalCoverage({
+    config,
+    desktopSummary: makeDesktopEntry(100, 100),
+    pythonCoverage: {
+      meta: { branch_coverage: true },
+      files: {
+        "services/inference/src/tranquility_inference/example.py": {
+          summary: {
+            covered_lines: 0,
+            num_statements: 0,
+            covered_branches: 8,
+            num_branches: 10,
+          },
+        },
+      },
+    },
+  });
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /line coverage data is missing/);
+});
+
+test("fails when Python branch totals are zero even if branch coverage is enabled", () => {
+  const config = {
+    modules: [
+      {
+        category: "Test",
+        runtime: "python",
+        path: "services/inference/src/tranquility_inference/example.py",
+        lines: 90,
+        branches: 80,
+      },
+    ],
+  };
+  const result = evaluateCriticalCoverage({
+    config,
+    desktopSummary: makeDesktopEntry(100, 100),
+    pythonCoverage: {
+      meta: { branch_coverage: true },
+      files: {
+        "services/inference/src/tranquility_inference/example.py": {
+          summary: {
+            covered_lines: 10,
+            num_statements: 10,
+            covered_branches: 0,
+            num_branches: 0,
+          },
+        },
+      },
+    },
+  });
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /branch coverage data is missing/);
+});
+
 test("committed critical module floors stay at or above the agreed 85/75 targets and match the documented table", () => {
   const config = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
   assert.ok(Array.isArray(config.modules) && config.modules.length > 0);
