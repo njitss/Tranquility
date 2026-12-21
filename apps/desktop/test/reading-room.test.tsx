@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
 import {
   DEFAULT_APP_SETTINGS,
@@ -24,7 +24,7 @@ describe("ReadingRoomView", () => {
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
 
-    expect(region).toHaveClass("h-screen", "w-screen", "overflow-hidden");
+    expect(region).toHaveClass("h-dvh", "w-screen", "overflow-hidden");
     expect(region).not.toHaveClass("max-w-6xl", "rounded-lg", "border");
 
     const canvas = screen.getByTestId("reader-canvas");
@@ -384,7 +384,7 @@ describe("ReadingRoomView", () => {
     const canvas = screen.getByTestId("reader-canvas");
     expect(canvas).toHaveAttribute("data-reader-margins", "wide");
     expect(canvas.style.filter).toBe("brightness(0.8)");
-    expect(canvas.style.paddingInline).toBe("max(3.5rem, 16vw)");
+    expect(canvas.style.paddingInline).toBe("var(--tq-layout-reader-margin-wide)");
     expect(canvas).toHaveClass("overflow-hidden");
     expect(canvas).not.toHaveClass("justify-center", "overflow-y-auto");
 
@@ -596,7 +596,7 @@ describe("ReadingRoomView", () => {
     }
   });
 
-  it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
+  it("tracks live OS color-scheme changes when System is enabled and applies explicit resolved theme to the Reading Room section", async () => {
     const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({ matchSystemTheme: true });
     document.documentElement.dataset.theme = "light";

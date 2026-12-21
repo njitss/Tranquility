@@ -1,4 +1,4 @@
-import { cn } from "@tranquility/design-system";
+import { IconButton, cn } from "@tranquility/design-system";
 import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -54,8 +54,8 @@ export function HighlightPalettePopover({
       data-placement={palettePlacement}
       style={{
         ...(paletteAnchorLeft !== null ? { left: paletteAnchorLeft } : {}),
-        gridTemplateColumns: `repeat(${Math.min(Math.max(paletteSwatches.length, 1), 5)}, 1.75rem)`,
-        maxHeight: "min(10rem, 30vh)",
+        gridTemplateColumns: `repeat(${Math.min(Math.max(paletteSwatches.length, 1), 5)}, var(--tq-layout-highlight-palette-swatch-size))`,
+        maxHeight: "var(--tq-layout-highlight-palette-max-height)",
       }}
       className={cn(
         "tq-annotation-color-palette tq-glass m-0 min-w-0 border border-outline-variant/80 px-3 py-2 grid gap-gutter-sm overflow-y-auto",
@@ -67,7 +67,9 @@ export function HighlightPalettePopover({
       onBlur={onBlur}
     >
       {paletteSwatches.map((swatch, index) => (
-        <button
+        <IconButton
+          variant="ghost"
+          size="md"
           key={swatch.id}
           ref={(node) => {
             if (paletteSwatchRefs.current) {
@@ -84,11 +86,7 @@ export function HighlightPalettePopover({
           )}
           onFocus={(event) => onSwatchFocus(index, event)}
           style={{ backgroundColor: swatch.resolved.swatchColor }}
-          className={cn(
-            "h-7 w-7 rounded-full border-2 border-white/70 flex items-center justify-center cursor-pointer",
-            "transition-transform duration-state-change ease-state-change hover:scale-110",
-            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-          )}
+          className="border-2 border-outline-variant"
           onKeyDown={(event) => onSwatchKeyDown(index, event)}
         />
       ))}

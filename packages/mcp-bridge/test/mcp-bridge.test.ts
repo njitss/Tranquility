@@ -242,7 +242,7 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
                 type: "completed",
                 session_id: sessionId,
                 total_sentences: 1,
-                timestamp_ms: Date.now(),
+                timestamp_ms: 1,
               }),
             );
           } else if (terminal === "cancelled") {
@@ -251,7 +251,7 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
                 type: "cancelled",
                 session_id: sessionId,
                 sentence_index: 0,
-                timestamp_ms: Date.now(),
+                timestamp_ms: 1,
               }),
             );
           } else {
@@ -261,7 +261,7 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
                 session_id: sessionId,
                 message: errorMessage,
                 recoverable: false,
-                timestamp_ms: Date.now(),
+                timestamp_ms: 1,
               }),
             );
           }
@@ -326,7 +326,7 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
       url: harness.baseUrl,
       token,
       pid: process.pid,
-      started_at: new Date().toISOString(),
+      started_at: "2026-01-01T00:00:00.000Z",
     }),
     "utf-8",
   );

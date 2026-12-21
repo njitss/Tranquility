@@ -14,6 +14,7 @@ const electronMocks = vi.hoisted(() => {
     show = vi.fn();
     focus = vi.fn();
     hide = vi.fn();
+    maximize = vi.fn();
     showInactive = vi.fn();
     setAlwaysOnTop = vi.fn();
     setVisibleOnAllWorkspaces = vi.fn();
@@ -516,6 +517,34 @@ describe("Window Controllers", () => {
     await overlayController.create(false);
     expect(overlayController.isVisible()).toBe(false);
     expect(win?.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("maximizes the main window once when first presented and skips maximizing in headless E2E mode", async () => {
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+    });
+
+    await settingsController.createOrShow(false);
+    const win = electronMocks.instances[0];
+    expect(win?.maximize).not.toHaveBeenCalled();
+
+    await settingsController.createOrShow(true);
+    expect(win?.maximize).toHaveBeenCalledTimes(1);
+    expect(win?.show).toHaveBeenCalledTimes(1);
+
+    await settingsController.createOrShow(true);
+    expect(win?.maximize).toHaveBeenCalledTimes(1);
+
+    const headlessController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+      headlessE2e: true,
+    });
+    await headlessController.createOrShow(true);
+    expect(electronMocks.instances[1]?.maximize).not.toHaveBeenCalled();
   });
 
   it("SettingsWindowController.openSettings shows and opens Settings on the requested section without navigating routes", async () => {

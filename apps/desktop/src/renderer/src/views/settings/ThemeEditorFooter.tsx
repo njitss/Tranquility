@@ -1,6 +1,5 @@
-import { Button, cn } from "@tranquility/design-system";
+import { Button } from "@tranquility/design-system";
 import type { RefObject } from "react";
-import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 export interface ThemeEditorFooterProps {
   resetButtonRef: RefObject<HTMLButtonElement>;
@@ -24,24 +23,27 @@ export function ThemeEditorFooter({
   return (
     <div className="flex items-center justify-between gap-2 pt-1">
       <div className="flex items-center gap-1">
-        <button
+        <Button
+          variant="utility"
+          size="sm"
           ref={resetButtonRef}
           type="button"
           disabled={!canReset}
           onClick={onReset}
-          className={themeGhostButtonClass}
         >
           Reset
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="utility"
+          size="sm"
           ref={deleteButtonRef}
           type="button"
           disabled={!canDelete}
           onClick={onDelete}
-          className={cn(themeGhostButtonClass, "text-error hover:text-error")}
+          className="text-error hover:text-error"
         >
           Delete
-        </button>
+        </Button>
       </div>
       <Button variant="primary" size="sm" onClick={onDone}>
         Done

@@ -1,7 +1,8 @@
-import { DEFAULT_APP_SETTINGS, type TranquilityBridge } from "@tranquility/shared";
+import type { TranquilityBridge } from "@tranquility/shared";
 import { vi } from "vitest";
 import { createTestBridge, createTestDesktopState } from "./bridge-factory.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./library-fixtures.js";
+import { createMockProviderSettings } from "./mock-provider-settings.js";
 import { createTestProviders } from "./provider-fixtures.js";
 
 export function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
@@ -26,8 +27,8 @@ export function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
   const openSettings = vi.fn(async () => {});
   const bridge = createTestBridge(
     {
-      getSettings: vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS)),
-      updateSettings: vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS)),
+      getSettings: vi.fn(async () => createMockProviderSettings()),
+      updateSettings: vi.fn(async () => createMockProviderSettings()),
       getState: vi.fn(async () => structuredClone(desktopState)),
       refreshWorker: vi.fn(async () => structuredClone(desktopState)),
       listProviders: vi.fn(async () => structuredClone(providers)),

@@ -2,55 +2,202 @@
   "$description": "Tranquility Light Mode (Daylight Reading Room) semantic surface and role tokens.",
   "semantic": {
     "light": {
-      "primary": { "$type": "color", "$value": "{palette.greens.forest-green}" },
-      "on-primary": { "$type": "color", "$value": "#FFFFFF" },
-      "primary-container": { "$type": "color", "$value": "{palette.greens.sage-green}" },
-      "on-primary-container": { "$type": "color", "$value": "#0C1B0C" },
-      "secondary": { "$type": "color", "$value": "{palette.blues.deep-slate-blue}" },
-      "on-secondary": { "$type": "color", "$value": "#FFFFFF" },
-      "secondary-container": { "$type": "color", "$value": "#DDE6F0" },
-      "on-secondary-container": { "$type": "color", "$value": "#1D283A" },
-      "tertiary": { "$type": "color", "$value": "#5F5C3E" },
-      "on-tertiary": { "$type": "color", "$value": "#FFFFFF" },
-      "tertiary-container": { "$type": "color", "$value": "{palette.neutrals.cream}" },
-      "on-tertiary-container": { "$type": "color", "$value": "#333117" },
-      "error": { "$type": "color", "$value": "{palette.pinks.deep-brick-red}" },
-      "on-error": { "$type": "color", "$value": "#FFFFFF" },
-      "error-container": { "$type": "color", "$value": "#F9DCDC" },
-      "on-error-container": { "$type": "color", "$value": "#5A1A1C" },
-      "background": { "$type": "color", "$value": "#FEFEFC" },
-      "on-background": { "$type": "color", "$value": "#1D1D1F" },
-      "surface": { "$type": "color", "$value": "#FEFEFC" },
-      "surface-dim": { "$type": "color", "$value": "#ECEAE4" },
-      "surface-bright": { "$type": "color", "$value": "#FFFFFF" },
-      "surface-container-lowest": { "$type": "color", "$value": "#FFFFFF" },
-      "surface-container-low": { "$type": "color", "$value": "#FAF9F6" },
-      "surface-low": { "$type": "color", "$value": "{semantic.light.surface-container-low}" },
-      "surface-container": { "$type": "color", "$value": "#F4F2EE" },
-      "surface-card": { "$type": "color", "$value": "#FFFFFF" },
-      "surface-container-high": { "$type": "color", "$value": "#EEECE6" },
-      "surface-container-highest": { "$type": "color", "$value": "#E7E5DF" },
-      "on-surface": { "$type": "color", "$value": "#1D1D1F" },
-      "surface-variant": { "$type": "color", "$value": "#E4E6DE" },
-      "on-surface-variant": { "$type": "color", "$value": "{palette.neutrals.charcoal-gray}" },
-      "on-surface-muted": { "$type": "color", "$value": "{semantic.light.on-surface-variant}" },
-      "selection": { "$type": "color", "$value": "#597D58" },
-      "track": { "$type": "color", "$value": "{semantic.light.surface-variant}" },
-      "switch-off": { "$type": "color", "$value": "#DFDDD6" },
-      "outline": { "$type": "color", "$value": "#6E6E6D" },
-      "outline-variant": { "$type": "color", "$value": "#E7E5DF" },
-      "inverse-surface": { "$type": "color", "$value": "{palette.neutrals.charcoal-gray}" },
-      "inverse-on-surface": { "$type": "color", "$value": "{palette.neutrals.off-white}" },
-      "inverse-primary": { "$type": "color", "$value": "{palette.greens.soft-grass-green}" },
-      "shadow": { "$type": "color", "$value": "#000000" },
-      "scrim": { "$type": "color", "$value": "#000000" },
-      "status-ok": { "$type": "color", "$value": "{palette.greens.forest-green}" },
-      "status-warn": { "$type": "color", "$value": "#9A6F18" },
-      "status-err": { "$type": "color", "$value": "{palette.pinks.deep-brick-red}" },
-      "glass-surface": { "$type": "color", "$value": "rgba(250, 249, 246, 0.88)" },
-      "glass-bg": { "$type": "color", "$value": "rgba(254, 254, 252, 0.86)" },
-      "glass-pill-surface": { "$type": "color", "$value": "rgba(255, 255, 255, 0.90)" },
-      "glass-specular": { "$type": "shadow", "$value": "inset 0 1px 0 rgba(255, 255, 255, 0.65)" },
+      "primary": {
+        "$type": "color",
+        "$value": "{palette.greens.forest-green}"
+      },
+      "on-primary": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "primary-container": {
+        "$type": "color",
+        "$value": "{palette.greens.sage-green}"
+      },
+      "on-primary-container": {
+        "$type": "color",
+        "$value": "#0C1B0C"
+      },
+      "secondary": {
+        "$type": "color",
+        "$value": "{palette.blues.deep-slate-blue}"
+      },
+      "on-secondary": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "secondary-container": {
+        "$type": "color",
+        "$value": "#DDE6F0"
+      },
+      "on-secondary-container": {
+        "$type": "color",
+        "$value": "#1D283A"
+      },
+      "tertiary": {
+        "$type": "color",
+        "$value": "#5F5C3E"
+      },
+      "on-tertiary": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "tertiary-container": {
+        "$type": "color",
+        "$value": "{palette.neutrals.cream}"
+      },
+      "on-tertiary-container": {
+        "$type": "color",
+        "$value": "#333117"
+      },
+      "error": {
+        "$type": "color",
+        "$value": "{palette.pinks.deep-brick-red}"
+      },
+      "on-error": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "error-container": {
+        "$type": "color",
+        "$value": "#F9DCDC"
+      },
+      "on-error-container": {
+        "$type": "color",
+        "$value": "#5A1A1C"
+      },
+      "background": {
+        "$type": "color",
+        "$value": "#FEFEFC"
+      },
+      "on-background": {
+        "$type": "color",
+        "$value": "#1D1D1F"
+      },
+      "surface": {
+        "$type": "color",
+        "$value": "#FEFEFC"
+      },
+      "surface-dim": {
+        "$type": "color",
+        "$value": "#ECEAE4"
+      },
+      "surface-bright": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "surface-container-lowest": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "surface-container-low": {
+        "$type": "color",
+        "$value": "#FAF9F6"
+      },
+      "surface-low": {
+        "$type": "color",
+        "$value": "{semantic.light.surface-container-low}"
+      },
+      "surface-container": {
+        "$type": "color",
+        "$value": "#F4F2EE"
+      },
+      "surface-card": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      },
+      "surface-container-high": {
+        "$type": "color",
+        "$value": "#EEECE6"
+      },
+      "surface-container-highest": {
+        "$type": "color",
+        "$value": "#E7E5DF"
+      },
+      "on-surface": {
+        "$type": "color",
+        "$value": "#1D1D1F"
+      },
+      "surface-variant": {
+        "$type": "color",
+        "$value": "#E4E6DE"
+      },
+      "on-surface-variant": {
+        "$type": "color",
+        "$value": "{palette.neutrals.charcoal-gray}"
+      },
+      "on-surface-muted": {
+        "$type": "color",
+        "$value": "{semantic.light.on-surface-variant}"
+      },
+      "selection": {
+        "$type": "color",
+        "$value": "#597D58"
+      },
+      "track": {
+        "$type": "color",
+        "$value": "{semantic.light.surface-variant}"
+      },
+      "switch-off": {
+        "$type": "color",
+        "$value": "#DFDDD6"
+      },
+      "outline": {
+        "$type": "color",
+        "$value": "#6E6E6D"
+      },
+      "outline-variant": {
+        "$type": "color",
+        "$value": "#E7E5DF"
+      },
+      "inverse-surface": {
+        "$type": "color",
+        "$value": "{palette.neutrals.charcoal-gray}"
+      },
+      "inverse-on-surface": {
+        "$type": "color",
+        "$value": "{palette.neutrals.off-white}"
+      },
+      "inverse-primary": {
+        "$type": "color",
+        "$value": "{palette.greens.soft-grass-green}"
+      },
+      "shadow": {
+        "$type": "color",
+        "$value": "#000000"
+      },
+      "scrim": {
+        "$type": "color",
+        "$value": "#000000"
+      },
+      "status-ok": {
+        "$type": "color",
+        "$value": "{palette.greens.forest-green}"
+      },
+      "status-warn": {
+        "$type": "color",
+        "$value": "#9A6F18"
+      },
+      "status-err": {
+        "$type": "color",
+        "$value": "{palette.pinks.deep-brick-red}"
+      },
+      "glass-surface": {
+        "$type": "color",
+        "$value": "rgba(250, 249, 246, 0.88)"
+      },
+      "glass-bg": {
+        "$type": "color",
+        "$value": "rgba(254, 254, 252, 0.86)"
+      },
+      "glass-pill-surface": {
+        "$type": "color",
+        "$value": "rgba(255, 255, 255, 0.90)"
+      },
+      "glass-specular": {
+        "$type": "shadow",
+        "$value": "inset 0 1px 0 rgba(255, 255, 255, 0.65)"
+      },
       "glass-shadow": {
         "$type": "shadow",
         "$value": "0 14px 36px -10px rgba(29, 29, 31, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72)"
@@ -59,18 +206,58 @@
         "$type": "shadow",
         "$value": "0 4px 16px -4px rgba(29, 29, 31, 0.05), 0 1px 3px rgba(29, 29, 31, 0.03)"
       },
-      "shadow-ambient": { "$type": "shadow", "$value": "0 14px 36px -10px rgba(29, 29, 31, 0.08)" },
-      "reader-warm-surface": { "$type": "color", "$value": "{palette.neutrals.cream}" },
+      "shadow-ambient": {
+        "$type": "shadow",
+        "$value": "0 14px 36px -10px rgba(29, 29, 31, 0.08)"
+      },
+      "reader-warm-surface": {
+        "$type": "color",
+        "$value": "{palette.neutrals.cream}"
+      },
       "reader-warm-surface-elevated": {
         "$type": "color",
         "$value": "{palette.neutrals.off-white}"
       },
-      "reader-warm-on-surface": { "$type": "color", "$value": "{palette.neutrals.obsidian}" },
+      "reader-warm-on-surface": {
+        "$type": "color",
+        "$value": "{palette.neutrals.obsidian}"
+      },
       "reader-warm-on-surface-variant": {
         "$type": "color",
         "$value": "{palette.neutrals.charcoal-gray}"
       },
-      "reader-warm-border": { "$type": "color", "$value": "#D8D0B8" }
+      "reader-warm-border": {
+        "$type": "color",
+        "$value": "#D8D0B8"
+      },
+      "scrim-overlay": {
+        "$type": "color",
+        "$value": "rgba(0, 0, 0, 0.20)"
+      },
+      "glass-blur": {
+        "$type": "dimension",
+        "$value": "1.75rem"
+      },
+      "glass-pill-blur": {
+        "$type": "dimension",
+        "$value": "2rem"
+      },
+      "glass-saturate": {
+        "$type": "number",
+        "$value": 1.3
+      },
+      "glass-pill-saturate": {
+        "$type": "number",
+        "$value": 1.35
+      },
+      "control-shadow": {
+        "$type": "shadow",
+        "$value": "0 1px 3px rgba(29, 29, 31, 0.24)"
+      },
+      "switch-knob": {
+        "$type": "color",
+        "$value": "#FFFFFF"
+      }
     }
   }
 }

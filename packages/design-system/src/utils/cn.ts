@@ -9,7 +9,7 @@ const twMerge = extendTailwindMerge({
       font: ["display", "headline", "body", "title", "ui", "label", "mono", "dyslexic"],
       spacing: Object.keys(tokens.spacing),
       radius: Object.keys(tokens.radii),
-      shadow: ["ambient", "glass", "card"],
+      shadow: ["ambient", "glass", "card", "control"],
       ease: Object.keys(tokens.motion),
     },
     classGroups: {

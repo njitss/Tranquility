@@ -15,7 +15,7 @@ import type {
   TTSStreamEvent,
   UnloadModelRequest,
 } from "@tranquility/shared";
-import { DEFAULT_APP_SETTINGS, IPC_CHANNELS } from "@tranquility/shared";
+import { IPC_CHANNELS } from "@tranquility/shared";
 import { vi } from "vitest";
 import { createMockAdapters } from "../../src/main/adapters/mocks.js";
 import type { AppController } from "../../src/main/core/app-controller.js";
@@ -29,6 +29,7 @@ import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
 } from "../../src/renderer/src/views/reading-room/read-aloud-controller.js";
+import { createMockProviderSettings } from "./mock-provider-settings.js";
 
 export async function flushPromises(): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
@@ -238,7 +239,7 @@ export async function createStopHarness(
 
   const coordinator = new TTSQueueCoordinator({
     settingsStore: {
-      get: () => structuredClone(DEFAULT_APP_SETTINGS),
+      get: () => createMockProviderSettings(),
     } as unknown as SettingsStore,
     workerClient,
     hotkeys: adapters.hotkeys,

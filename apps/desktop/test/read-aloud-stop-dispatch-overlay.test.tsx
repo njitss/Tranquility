@@ -102,6 +102,7 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
 
   it("routes a late main-process Stop to the last owning Reading Room after main goes idle", async () => {
     const harness = await createStopHarness(electronMocks);
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -135,10 +136,11 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
 
       harness.setForwardOverlays(true);
       harness.controller.handleOverlayState(harness.overlays.at(-1) as OverlayViewState);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
@@ -253,6 +255,7 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
 
   it("ignores stale or non-owner stops and keeps FAB/tray Stop behavior intact", async () => {
     const harness = await createStopHarness(electronMocks);
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -291,7 +294,7 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
         sessionId: null,
         ownerBookId: null,
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeFabStop);
 
       // Tray Stop routes through the dispatcher without expectedSessionId.
@@ -313,17 +316,19 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
       expect(harness.workerClient.controlCalls).toEqual([
         { action: "cancel", session_id: "sess-2" },
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeFabStop + 1);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
 
   it.each(["media-session", "Overlay Pill", "Settings"])(
     "cancels chapter auto-advance on %s Stop after natural completion while forwarding shared idle overlays",
-    async (surface) => {
+    async (_surface) => {
       const harness = await createStopHarness(electronMocks, { chapterPauseMs: 250 });
+      vi.useFakeTimers();
       try {
         await harness.controller.play();
         await flushPromises();
@@ -353,10 +358,11 @@ describe("Main-process dispatch and Overlay Pill owner-aware Read-Aloud stop", (
           errorMessage: null,
         });
         expect(harness.reader.highlighted.at(-1)).toBeNull();
-        await new Promise((resolve) => setTimeout(resolve, 320));
+        await vi.advanceTimersByTimeAsync(320);
         expect(harness.controller.getSnapshot().status).toBe("idle");
         expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
       } finally {
+        vi.useRealTimers();
         await harness.cleanup();
       }
     },
