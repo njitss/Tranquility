@@ -60,6 +60,12 @@
       "path": "packages/design-system/src/components/ProgressBar.tsx",
       "count": 1,
       "reason": "Progress bar width follows clamped runtime progress percentage."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/views/library/BookOptionsMenu.tsx",
+      "count": 1,
+      "reason": "Book context-menu positioning is computed from the pointer event coordinates."
     }
   ]
 }

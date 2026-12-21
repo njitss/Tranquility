@@ -9,11 +9,14 @@ import {
   Text,
   X,
 } from "@tranquility/design-system";
-import type { Collection, CollectionIcon } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
 import { CollectionIconFormButton } from "../../components/CollectionIconFormButton.js";
 import type { CollectionTreeNode } from "../../lib/collection-tree.js";
-import { CollectionAssignmentTree } from "./CollectionAssignmentTree.js";
+import {
+  CollectionAssignmentTree,
+  type CollectionMembershipState,
+} from "./CollectionAssignmentTree.js";
 
 export interface AddToCollectionSubmenuProps {
   open: boolean;
@@ -24,7 +27,7 @@ export interface AddToCollectionSubmenuProps {
   collections: readonly Collection[];
   collectionTree: readonly CollectionTreeNode[];
   canCreateCollection: boolean;
-  bookCollectionIds: readonly string[];
+  books: readonly Book[];
   pendingCollectionId: string | null;
   submittingCollection: boolean;
   creatingCollection: boolean;
@@ -38,7 +41,10 @@ export interface AddToCollectionSubmenuProps {
   onStartCollectionCreation: () => void;
   onCancelCollectionCreation: () => void;
   onCreateCollection: (event: FormEvent<HTMLFormElement>) => Promise<void> | void;
-  onToggleCollection: (collection: Collection) => Promise<void> | void;
+  onToggleCollection: (
+    collection: Collection,
+    state: CollectionMembershipState,
+  ) => Promise<void> | void;
   onCloseMenu: () => void;
 }
 
@@ -51,7 +57,7 @@ export function AddToCollectionSubmenu({
   collections,
   collectionTree,
   canCreateCollection,
-  bookCollectionIds,
+  books,
   pendingCollectionId,
   submittingCollection,
   creatingCollection,
@@ -103,7 +109,7 @@ export function AddToCollectionSubmenu({
       ) : (
         <CollectionAssignmentTree
           nodes={collectionTree}
-          bookCollectionIds={bookCollectionIds}
+          books={books}
           pendingCollectionId={pendingCollectionId}
           submittingCollection={submittingCollection}
           onToggleCollection={onToggleCollection}

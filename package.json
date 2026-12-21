@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "prepare": "lefthook install",
     "dev": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop dev",
     "dev:mock": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && TRANQUILITY_MOCK_MODE=1 pnpm --filter @tranquility/desktop dev",
     "build": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop build",
@@ -16,10 +17,11 @@
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
     "@playwright/test": "^1.51.0",
+    "lefthook": "^2.3.3",
     "typescript": "^5.7.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["better-sqlite3", "electron", "esbuild"],
+    "onlyBuiltDependencies": ["better-sqlite3", "electron", "esbuild", "lefthook"],
     "overrides": {
       "vite": "^6.2.0"
     }

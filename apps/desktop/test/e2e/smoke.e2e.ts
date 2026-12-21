@@ -424,12 +424,16 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
 
     await readerPage.close();
 
-    // Remove the imported book via BookOptionsMenu confirmation dialog
+    // Delete the imported book immediately via BookOptionsMenu and restore it with Undo
     await importedCard.getByRole("button", { name: "Book options" }).click();
-    await mainPage.getByRole("button", { name: /Remove Book/i }).click();
-    const confirmDialog = mainPage.getByRole("alertdialog", { name: /Remove Book/i });
-    await confirmDialog.getByRole("button", { name: /^Remove$/i }).click();
+    await mainPage.getByRole("button", { name: "Delete Book" }).click();
+    await expect(mainPage.getByRole("alertdialog")).toHaveCount(0);
     await expect(importedCard).toHaveCount(0, { timeout: 10_000 });
+    const undoBanner = mainPage.getByRole("status").filter({ hasText: "Deleted 1 book." });
+    await expect(undoBanner).toBeVisible();
+    await undoBanner.getByRole("button", { name: "Undo" }).click();
+    await expect(importedCard).toHaveCount(1, { timeout: 10_000 });
+    await expect(mainPage.getByRole("status")).toHaveCount(0);
 
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
   } finally {

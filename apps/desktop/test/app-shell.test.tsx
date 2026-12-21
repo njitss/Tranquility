@@ -3278,7 +3278,7 @@ describe("AppShell", () => {
       fireEvent.click(
         within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole(
           "button",
-          { name: /Delete Books for/ },
+          { name: /Delete Books? for/ },
         ),
       );
       const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
@@ -3320,7 +3320,7 @@ describe("AppShell", () => {
       fireEvent.click(
         within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole(
           "button",
-          { name: /Delete Books for/ },
+          { name: /Delete Books? for/ },
         ),
       );
       const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
