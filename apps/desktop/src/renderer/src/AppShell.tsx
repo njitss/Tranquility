@@ -11,11 +11,13 @@ import {
   type AppThemeLibrary,
   type Book,
   type Collection,
+  type CollectionIcon,
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
   type SettingsSection,
   type TTSPlaybackConfig,
+  type UpdateCollectionInput,
   type UpdateStateSnapshot,
   resolveActiveThemeSelection,
 } from "@tranquility/shared";
@@ -374,22 +376,32 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleRenameCollection = async (collectionId: string, name: string) => {
+  const updateCollection = async (
+    collectionId: string,
+    patch: UpdateCollectionInput,
+    failureMessage: string,
+  ) => {
     setLibraryFeedback(null);
     try {
-      const renamed = await activeRepository.renameCollection(collectionId, { name });
+      const updated = await activeRepository.updateCollection(collectionId, patch);
       setCollections((prev) =>
-        prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
+        prev.map((collection) => (collection.id === updated.id ? updated : collection)),
       );
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
         badge: "Error",
-        message: "Unable to rename Collection.",
+        message: failureMessage,
       });
       throw error;
     }
   };
+
+  const handleRenameCollection = (collectionId: string, name: string) =>
+    updateCollection(collectionId, { name }, "Unable to rename Collection.");
+
+  const handleUpdateCollectionIcon = (collectionId: string, icon: CollectionIcon | null) =>
+    updateCollection(collectionId, { icon }, "Unable to update Collection icon.");
 
   const handleMoveCollection = async (
     collectionId: string,
@@ -565,6 +577,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
+        onUpdateCollectionIcon={handleUpdateCollectionIcon}
         onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
         draggingBookIds={draggedBookIds}

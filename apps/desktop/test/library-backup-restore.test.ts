@@ -633,7 +633,7 @@ describe("Library backup restore service", () => {
           name: "manifest.json",
           data: JSON.stringify({
             format: "tranquility-library-backup",
-            formatVersion: 5,
+            formatVersion: 6,
             createdAt: "2026-12-20T10:00:00.000Z",
             appVersion: "9.0.0",
             records: { path: "records.json", bytes: 1, sha256: "a".repeat(64) },

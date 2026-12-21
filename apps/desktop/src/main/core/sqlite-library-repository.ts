@@ -10,6 +10,8 @@ import {
   type Bookmark,
   type Chapter,
   type Collection,
+  type CollectionIcon,
+  CollectionIconSchema,
   type CreateBookmarkInput,
   CreateBookmarkInputSchema,
   type CreateCollectionInput,
@@ -196,10 +198,19 @@ interface CollectionRow {
   id: string;
   name: string;
   parent_id: string | null;
+  icon_json: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
   device_id: string;
+}
+
+function parseCollectionIcon(iconJson: string | null): CollectionIcon | null {
+  return iconJson === null ? null : CollectionIconSchema.parse(JSON.parse(iconJson) as unknown);
+}
+
+function serializeCollectionIcon(icon: CollectionIcon | null | undefined): string | null {
+  return icon ? JSON.stringify(icon) : null;
 }
 
 interface BookCollectionRow {
@@ -686,6 +697,7 @@ export class SqliteLibraryRepository
         id: row.id,
         name: row.name,
         parentId: row.parent_id,
+        icon: parseCollectionIcon(row.icon_json),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -939,11 +951,12 @@ export class SqliteLibraryRepository
         device_id = excluded.device_id
     `);
     const upsertCollection = this.db.prepare(`
-      INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         parent_id = excluded.parent_id,
+        icon_json = excluded.icon_json,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at,
@@ -1125,6 +1138,7 @@ export class SqliteLibraryRepository
           collection.id,
           collection.name,
           collection.parentId,
+          serializeCollectionIcon(collection.icon),
           collection.createdAt,
           collection.updatedAt,
           collection.deletedAt,
@@ -1315,11 +1329,19 @@ export class SqliteLibraryRepository
     const now = this.nowIso();
     const tx = this.db.transaction(() => {
       const insertCollection = this.db.prepare(`
-        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `);
       for (const col of seedCollections) {
-        insertCollection.run(col.id, col.name, col.parentId, col.createdAt, now, this.deviceId);
+        insertCollection.run(
+          col.id,
+          col.name,
+          col.parentId,
+          serializeCollectionIcon(col.icon),
+          col.createdAt,
+          now,
+          this.deviceId,
+        );
       }
 
       const insertBook = this.db.prepare(`
@@ -1470,6 +1492,7 @@ export class SqliteLibraryRepository
       id: row.id,
       name: row.name,
       parentId: effectiveParentIds.get(row.id) ?? null,
+      icon: parseCollectionIcon(row.icon_json),
       createdAt: row.created_at,
     };
   }
@@ -1670,30 +1693,35 @@ export class SqliteLibraryRepository
     }
     const id = `col-${randomUUID()}`;
     const now = this.nowIso();
+    const icon = parsed.icon ?? null;
     this.db
       .prepare(`
-        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `)
-      .run(id, parsed.name, parentId, now, now, this.deviceId);
+      .run(id, parsed.name, parentId, serializeCollectionIcon(icon), now, now, this.deviceId);
     return {
       id,
       name: parsed.name,
       parentId,
+      icon,
       createdAt: now,
     };
   }
 
-  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+  async updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
     const parsed = UpdateCollectionInputSchema.parse(input);
-    this.requireActiveCollectionRow(collectionId);
+    const existing = this.requireActiveCollectionRow(collectionId);
     const now = this.nowIso();
+    const name = parsed.name ?? existing.name;
+    const iconJson =
+      parsed.icon !== undefined ? serializeCollectionIcon(parsed.icon) : existing.icon_json;
 
     this.db
       .prepare(
-        "UPDATE collections SET name = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        "UPDATE collections SET name = ?, icon_json = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
       )
-      .run(parsed.name, now, this.deviceId, collectionId);
+      .run(name, iconJson, now, this.deviceId, collectionId);
 
     return this.getCleanCollection(collectionId);
   }

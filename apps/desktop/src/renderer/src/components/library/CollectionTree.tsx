@@ -2,7 +2,6 @@ import {
   Button,
   ChevronDown,
   ChevronRight,
-  FolderOpen,
   Icon,
   Input,
   Plus,
@@ -15,6 +14,7 @@ import {
   MAX_COLLECTION_DEPTH,
   MAX_COLLECTION_INDENT_STEPS,
 } from "../../lib/collection-tree.js";
+import { CollectionIcon as CollectionIconRenderer } from "../CollectionIcon.js";
 import { CollectionOptionsMenu } from "./CollectionOptionsMenu.js";
 import { InlineCollectionComposer } from "./InlineCollectionComposer.js";
 
@@ -49,6 +49,7 @@ export interface CollectionTreeProps {
   onRenameNameChange: (value: string) => void;
   onRenameSubmit: (event: FormEvent<HTMLFormElement>, collectionId: string) => Promise<void> | void;
   onCloseRenameForm: () => void;
+  onOpenIconPicker: (collectionId: string) => void;
   onOpenRenameForm: (collection: Collection) => void;
   onOpenCreationForm: (parentId: string | null) => void;
   onCloseCreationForm: () => void;
@@ -94,6 +95,7 @@ export function CollectionTree({
   onRenameNameChange,
   onRenameSubmit,
   onCloseRenameForm,
+  onOpenIconPicker,
   onOpenRenameForm,
   onOpenCreationForm,
   onCloseCreationForm,
@@ -206,28 +208,44 @@ export function CollectionTree({
                   ) : (
                     <span aria-hidden="true" className="w-5 h-6 shrink-0" />
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectCollection(collection.id)}
-                    aria-current={isActive ? "page" : undefined}
+                  <div
                     className={cn(
-                      "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                      "flex-1 min-w-0 rounded-sm flex items-center transition-colors duration-state-change",
                       isActive
                         ? "bg-surface-container text-on-surface"
                         : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
                     )}
                   >
-                    <Icon
-                      icon={FolderOpen}
-                      size="sm"
-                      className={isActive ? "text-primary" : undefined}
-                    />
-                    <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                  </button>
+                    <button
+                      type="button"
+                      aria-label={`Change icon for Collection ${collection.name}`}
+                      aria-haspopup="dialog"
+                      title="Change icon"
+                      onClick={() => onOpenIconPicker(collection.id)}
+                      className="pl-gutter-sm pr-1 py-1.5 rounded-l-sm inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <CollectionIconRenderer
+                        icon={collection.icon}
+                        size="sm"
+                        className={
+                          isActive && collection.icon === null ? "text-primary" : undefined
+                        }
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCollection(collection.id)}
+                      aria-current={isActive ? "page" : undefined}
+                      className="flex-1 min-w-0 pl-1 pr-gutter-sm py-1.5 rounded-r-sm inline-flex items-center text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                    >
+                      <span className="font-ui text-ui-md truncate">{collection.name}</span>
+                    </button>
+                  </div>
                   <CollectionOptionsMenu
                     collection={collection}
                     canCreateInside={canCreateInside}
                     onRename={onOpenRenameForm}
+                    onChangeIcon={(target) => onOpenIconPicker(target.id)}
                     onCreateInside={(target) => onOpenCreationForm(target.id)}
                     onMove={onOpenMoveModal}
                     onDelete={onDeleteCollection}
@@ -279,6 +297,7 @@ export function CollectionTree({
                   onRenameNameChange={onRenameNameChange}
                   onRenameSubmit={onRenameSubmit}
                   onCloseRenameForm={onCloseRenameForm}
+                  onOpenIconPicker={onOpenIconPicker}
                   onOpenRenameForm={onOpenRenameForm}
                   onOpenCreationForm={onOpenCreationForm}
                   onCloseCreationForm={onCloseCreationForm}

@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Icon,
   MoreHorizontal,
+  Palette,
   PenLine,
   Plus,
   Popover,
@@ -15,6 +16,7 @@ export interface CollectionOptionsMenuProps {
   collection: Collection;
   canCreateInside: boolean;
   onRename: (collection: Collection) => void;
+  onChangeIcon: (collection: Collection) => void;
   onCreateInside: (collection: Collection) => void;
   onMove: (collection: Collection) => void;
   onDelete: (collection: Collection) => void;
@@ -25,6 +27,7 @@ export function CollectionOptionsMenu({
   collection,
   canCreateInside,
   onRename,
+  onChangeIcon,
   onCreateInside,
   onMove,
   onDelete,
@@ -70,6 +73,18 @@ export function CollectionOptionsMenu({
         >
           <Icon icon={PenLine} size="xs" />
           <span>Rename Collection</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Change Icon ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            onChangeIcon(collection);
+          }}
+          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={Palette} size="xs" />
+          <span>Change Icon…</span>
         </button>
         {canCreateInside ? (
           <button

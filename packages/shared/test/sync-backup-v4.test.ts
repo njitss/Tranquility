@@ -57,14 +57,14 @@ const manifest = (formatVersion: number) => ({
 });
 
 describe("sync format v4 Highlight Palette contracts", () => {
-  it("bumps snapshot and backup versions together to 4", () => {
-    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(4);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(4);
-    expect(LibraryBackupManifestSchema.parse(manifest(4)).formatVersion).toBe(4);
-    for (const version of [1, 2, 3, 4]) {
+  it("bumps snapshot and backup versions together to the current version", () => {
+    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(LIBRARY_BACKUP_FORMAT_VERSION);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
+    expect(LibraryBackupManifestSchema.parse(manifest(5)).formatVersion).toBe(5);
+    for (const version of [1, 2, 3, 4, 5]) {
       expect(LibraryBackupManifestSchema.safeParse(manifest(version)).success).toBe(true);
     }
-    expect(LibraryBackupManifestSchema.safeParse(manifest(5)).success).toBe(false);
+    expect(LibraryBackupManifestSchema.safeParse(manifest(6)).success).toBe(false);
   });
 
   it("requires records.highlightPalette in v4 and accepts tombstones or zero-active arrays", () => {

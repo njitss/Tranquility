@@ -30,7 +30,7 @@ function testCollection(
   parentId: string | null,
   createdAt: string,
 ): Collection {
-  return { id, name, parentId, createdAt };
+  return { id, name, parentId, icon: null, createdAt };
 }
 
 function makeTestBook(
@@ -68,8 +68,8 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
   const unassignBooksFromCollection = vi.fn((bookIds: readonly string[], collectionId: string) =>
     inner.unassignBooksFromCollection(bookIds, collectionId),
   );
-  const renameCollection = vi.fn((collectionId: string, input: { name: string }) =>
-    inner.renameCollection(collectionId, input),
+  const updateCollection = vi.fn((collectionId: string, input: { name: string }) =>
+    inner.updateCollection(collectionId, input),
   );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
   const createCollection = vi.fn((input: CreateCollectionInput) => inner.createCollection(input));
@@ -87,7 +87,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
     getBook: (bookId) => inner.getBook(bookId),
     listCollections,
     createCollection,
-    renameCollection,
+    updateCollection,
     deleteCollection,
     assignBookToCollection,
     assignBooksToCollection,
@@ -126,7 +126,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
       listBooks,
       listCollections,
       createCollection,
-      renameCollection,
+      updateCollection,
       deleteCollection,
       assignBookToCollection,
       assignBooksToCollection,

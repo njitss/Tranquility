@@ -46,7 +46,7 @@ function testCollection(
   parentId: string | null,
   createdAt: string,
 ): Collection {
-  return { id, name, parentId, createdAt };
+  return { id, name, parentId, icon: null, createdAt };
 }
 
 function createDragDataTransfer(): DataTransfer {
@@ -408,7 +408,11 @@ describe("AppShell", () => {
         expect(toggleSlot.tagName).toBe("SPAN");
         expect(toggleSlot).toHaveAttribute("aria-hidden", "true");
         expect(toggleSlot).toHaveClass("w-5", "h-6", "shrink-0");
-        expect(rowBody.children[1]).toBe(within(row).getByRole("button", { name: /^test$/ }));
+        const iconAndName = rowBody.children[1] as HTMLElement;
+        expect(iconAndName).toContainElement(
+          within(row).getByRole("button", { name: "Change icon for Collection test" }),
+        );
+        expect(iconAndName).toContainElement(within(row).getByRole("button", { name: /^test$/ }));
       }
 
       fireEvent.click(
@@ -418,6 +422,189 @@ describe("AppShell", () => {
         .getByLabelText("Collection name")
         .closest("form");
       expect(createForm).toHaveClass("pl-gutter-md", "pr-gutter-xs");
+    } finally {
+      restore();
+    }
+  });
+
+  it("sets and removes a Lucide Collection icon from the sidebar icon picker and persists it", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const updateSpy = vi.spyOn(repository, "updateCollection");
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      const rowElement = row as HTMLElement;
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      expect(
+        within(dialog).getByRole("heading", { name: "Change Collection Icon" }),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByRole("tab", { name: "Lucide" })).toBeInTheDocument();
+      expect(within(dialog).getByText("Default Collection icon")).toBeInTheDocument();
+      const search = within(dialog).getByRole("textbox", { name: "Search Lucide icons" });
+      await vi.waitFor(() => {
+        expect(search).toHaveFocus();
+      });
+      fireEvent.change(search, { target: { value: "book open" } });
+      fireEvent.click(
+        await within(dialog).findByRole("button", { name: "Select Lucide icon book-open" }),
+      );
+      expect(within(dialog).getByText("book-open")).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      await vi.waitFor(() => {
+        const icon = rowElement.querySelector("svg.lucide-book-open");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveClass("text-primary");
+      });
+      expect((await repository.listCollections())[0]?.icon).toEqual({
+        kind: "lucide",
+        name: "book-open",
+        color: null,
+      });
+      expect(updateSpy).toHaveBeenLastCalledWith("col-alpha", {
+        icon: { kind: "lucide", name: "book-open", color: null },
+      });
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const removeDialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      expect(within(removeDialog).getByText("book-open")).toBeInTheDocument();
+      fireEvent.click(within(removeDialog).getByRole("button", { name: "Remove icon" }));
+      expect(within(removeDialog).getByText("Default Collection icon")).toBeInTheDocument();
+      fireEvent.click(within(removeDialog).getByRole("button", { name: "Apply" }));
+
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+      await vi.waitFor(() => {
+        expect(rowElement.querySelector("svg.lucide-book-open")).toBeNull();
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("opens the icon picker from the options menu, discards drafts on Escape and Cancel, and keeps icon clicks separate from selection", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      const nameButton = within(row).getByRole("button", { name: "Field Notes" });
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Next icon page" }));
+      expect(within(dialog).getByText(/Page 2 of/)).toBeInTheDocument();
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "Search Lucide icons" }), {
+        target: { value: "star" },
+      });
+      expect(within(dialog).getByText(/Page 1 of 1/)).toBeInTheDocument();
+      fireEvent.click(
+        await within(dialog).findByRole("button", { name: "Select Lucide icon star" }),
+      );
+      expect(within(dialog).getByText("star")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Field Notes" })).not.toBeInTheDocument();
+
+      fireEvent.click(nameButton);
+      expect(await screen.findByRole("heading", { name: "Field Notes" })).toBeInTheDocument();
+
+      const { menu } = await openCollectionOptions(row, "Field Notes");
+      fireEvent.click(within(menu).getByRole("button", { name: "Change Icon Field Notes" }));
+      const menuDialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      fireEvent.change(within(menuDialog).getByRole("textbox", { name: "Search Lucide icons" }), {
+        target: { value: "star" },
+      });
+      fireEvent.click(
+        await within(menuDialog).findByRole("button", { name: "Select Lucide icon star" }),
+      );
+      fireEvent.click(within(menuDialog).getByRole("button", { name: "Cancel" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("renders stored custom-colored Lucide and emoji Collection icons through the shared sidebar renderer", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        {
+          id: "col-colored",
+          name: "Colored",
+          parentId: null,
+          icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
+          createdAt: "2026-11-15T10:00:00.000Z",
+        },
+        {
+          id: "col-emoji",
+          name: "Emoji",
+          parentId: null,
+          icon: { kind: "emoji", emoji: "📚" },
+          createdAt: "2026-11-16T10:00:00.000Z",
+        },
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const coloredRow = await within(nav).findByRole("group", { name: "Collection Colored" });
+      await vi.waitFor(() => {
+        const icon = coloredRow.querySelector("svg.lucide-book-heart");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#3a7d44");
+        expect(icon).not.toHaveClass("text-primary");
+      });
+
+      const emojiRow = within(nav).getByRole("group", { name: "Collection Emoji" });
+      const emoji = emojiRow.querySelector('[data-collection-icon="emoji"]');
+      expect(emoji).toHaveTextContent("📚");
+      expect(emoji).not.toHaveClass("text-primary");
     } finally {
       restore();
     }
@@ -1487,6 +1674,7 @@ describe("AppShell", () => {
           id: "col-stoneware",
           name: "Stoneware",
           parentId: "col-beta",
+          icon: null,
           createdAt: "2026-12-01T10:00:00.000Z",
         });
       });
@@ -1593,7 +1781,7 @@ describe("AppShell", () => {
         testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
       ],
     });
-    const renameSpy = vi.spyOn(repository, "renameCollection");
+    const renameSpy = vi.spyOn(repository, "updateCollection");
     const { restore } = installBridgeMock();
 
     try {
@@ -2439,7 +2627,7 @@ describe("AppShell", () => {
       );
 
       const renameSpy = vi
-        .spyOn(repository, "renameCollection")
+        .spyOn(repository, "updateCollection")
         .mockRejectedValueOnce(new Error("Disk write failed"));
       const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
       const { menu: fieldMenu } = await openCollectionOptions(fieldRow, "Field Notes");
@@ -2480,7 +2668,7 @@ describe("AppShell", () => {
     const { restore } = installBridgeMock();
 
     try {
-      vi.spyOn(repository, "renameCollection").mockRejectedValueOnce(
+      vi.spyOn(repository, "updateCollection").mockRejectedValueOnce(
         new Error("Disk write failed"),
       );
       render(<AppShell repository={repository} />);
@@ -3747,8 +3935,8 @@ describe("AppShell", () => {
         within(main).queryByRole("navigation", { name: "Breadcrumb" }),
       ).not.toBeInTheDocument();
 
-      await repository.renameCollection("col-philosophy", { name: "Wisdom" });
-      await repository.renameCollection("col-phenomenology", { name: "Hermeneutics" });
+      await repository.updateCollection("col-philosophy", { name: "Wisdom" });
+      await repository.updateCollection("col-phenomenology", { name: "Hermeneutics" });
       await repository.assignBookToCollection("book-new", "col-aesthetics");
       await emitLibraryChanged();
 

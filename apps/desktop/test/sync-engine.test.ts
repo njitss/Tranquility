@@ -164,11 +164,11 @@ const makeBookmark = (id: string, bookId: string): SyncBookmarkRecord => ({
 function makeSnapshotText(
   writerDeviceId: string,
   records: SyncRecords,
-  formatVersion = 4,
+  formatVersion = 5,
   appVersion = "0.1.0",
   exportedAt = "2026-12-20T04:00:00.000Z",
 ): string {
-  if (formatVersion !== 4) {
+  if (formatVersion !== 5) {
     return JSON.stringify({
       formatVersion,
       writerDeviceId,
@@ -434,7 +434,7 @@ class FakeSyncWorld {
     return map;
   }
 
-  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 4) {
+  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 5) {
     this.folderSnapshots(folderPath).set(
       deviceId,
       makeSnapshotText(deviceId, records, formatVersion),
@@ -654,7 +654,7 @@ describe("SyncEngine lifecycle", () => {
     ).toHaveLength(1);
   });
 
-  it("upgrades an unchanged v1 own snapshot to formatVersion 4 and merges v1 and v2 remote records", async () => {
+  it("upgrades an unchanged v1 own snapshot to formatVersion 5 and merges v1 and v2 remote records", async () => {
     const local = emptyRecords();
     const localCollection = makeCollection("col-local", "Local", { deviceId: DEVICE_ID });
     local.collections = [localCollection];
@@ -727,7 +727,7 @@ describe("SyncEngine lifecycle", () => {
     expect(harness.world.ops("write")).toHaveLength(1);
     const ownContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
     const parsed = SyncSnapshotSchema.parse(JSON.parse(ownContent));
-    expect(parsed.formatVersion).toBe(4);
+    expect(parsed.formatVersion).toBe(5);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-local",
       "col-v1-remote",
@@ -750,7 +750,7 @@ describe("SyncEngine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
 
     await harness.engine.syncNow();
     expect(harness.engine.getSyncState()).toEqual({
@@ -1021,7 +1021,7 @@ describe("SyncEngine lifecycle", () => {
     const remote = emptyRecords();
     remote.collections = [makeCollection("col-remote", "Remote")];
     const harness = createHarness({ folderPath: null, localRecords: local });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1073,7 +1073,7 @@ describe("SyncEngine lifecycle", () => {
     const previousState = harness.engine.getSyncState();
     const writesBefore = harness.world.ops("write").length;
     const blobCallsBefore = harness.blobPass.mock.calls.length;
-    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
 
     await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
       status: "error",
@@ -1095,7 +1095,7 @@ describe("SyncEngine lifecycle", () => {
     const harness = createHarness();
     await harness.engine.syncNow();
     const writesBefore = harness.world.ops("write").length;
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
