@@ -1923,6 +1923,59 @@ describe("StorageSection", () => {
     expect(within(panel).getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
+  it("ignores a superseded Remote Books response after collapse and reload", async () => {
+    const pending: Array<(result: RemoteBooksResult) => void> = [];
+    const onListRemoteBooks = vi.fn(
+      () =>
+        new Promise<RemoteBooksResult>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    renderStorage({
+      syncState: {
+        phase: "synced",
+        connectedFolderPath: null,
+        connectedProvider: "google-drive",
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: null,
+      },
+      onListRemoteBooks,
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    const trigger = within(card).getByRole("button", { name: "See books stored in the cloud" });
+    fireEvent.click(trigger);
+    const panel = within(card).getByTestId("remote-books-panel");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Loading books stored in the cloud…",
+    );
+
+    fireEvent.click(trigger);
+    expect(panel).not.toBeVisible();
+    fireEvent.click(trigger);
+    expect(onListRemoteBooks).toHaveBeenCalledTimes(2);
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Loading books stored in the cloud…",
+    );
+
+    await act(async () => {
+      pending[0]?.({ status: "listed", books: [{ title: "Stale Book", author: "Old Owner" }] });
+    });
+    expect(panel).not.toHaveTextContent("Stale Book");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Loading books stored in the cloud…",
+    );
+
+    await act(async () => {
+      pending[1]?.({
+        status: "listed",
+        books: [{ title: "Middlemarch", author: "George Eliot" }],
+      });
+    });
+    expect(await within(panel).findByText("Middlemarch — George Eliot")).toBeVisible();
+    expect(panel).not.toHaveTextContent("Stale Book");
+  });
+
   it("resets Remote Books state on disconnect or provider change", async () => {
     const connectedState: SyncStateSnapshot = {
       phase: "synced",
