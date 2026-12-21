@@ -37,6 +37,7 @@ export default defineConfig({
     "tranquility/no-node-builtins-in-sandboxed-code": "error",
     "tranquility/no-zod-in-ipc-preload": "error",
     "tranquility/no-type-escapes": "error",
+    "tranquility/test-determinism": "error",
     "tranquility/typed-suppression": "error",
   },
 });

@@ -11,6 +11,7 @@ Custom `tranquility/*` rules run at `error` under `oxlint --max-warnings 0`. Eve
 | [`tranquility/no-type-escapes`](#tranquilityno-type-escapes) | safety | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Forbid `as any`, `as unknown`, `as never`, explicit `any` type annotations, and `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` directives in production source; allow `as const`, ordinary `as SomeType`, and non-null `!` assertions. Test files are exempt. |
 | [`tranquility/no-zod-in-ipc-preload`](#tranquilityno-zod-in-ipc-preload) | architecture | desktop-preload, shared | Forbid `zod` imports in the shared IPC channel definitions and preload bridge production source. |
 | [`tranquility/rule-via-factory`](#tranquilityrule-via-factory) | consistency | oxlint-rule | Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules. |
+| [`tranquility/test-determinism`](#tranquilitytest-determinism) | bug | test | Forbid fixed sleeps (promise-wrapped setTimeout delays and Playwright waitForTimeout) in test files, and forbid wall-clock reads (Date.now() and argument-less new Date()) unless the file configures fake timers or fixed system time. |
 | [`tranquility/typed-suppression`](#tranquilitytyped-suppression) | consistency | all non-generated files | Require every lint-disable comment to name a specific rule and include `-- <reason>`; reject bare disables and production @ts-ignore/@ts-expect-error/@ts-nocheck directives. |
 
 ### tranquility/no-electron-outside-desktop-shell
@@ -146,6 +147,39 @@ Good example:
 ```ts
 import { defineRule } from "../define-rule.ts";
 export const cleanRule = defineRule({ name: "clean" });
+```
+
+### tranquility/test-determinism
+
+Forbid fixed sleeps (promise-wrapped setTimeout delays and Playwright waitForTimeout) in test files, and forbid wall-clock reads (Date.now() and argument-less new Date()) unless the file configures fake timers or fixed system time.
+
+- Reason: bug
+- Why: Tests should wait for an observable condition or advance explicit fake timers, not race a fixed number of milliseconds against the wall clock. Fixed sleeps slow CI and become flaky under load; unconfigured wall-clock reads depend on the day and time the test runs.
+- Scope: test
+- Cases: 12 (2 bypass checks)
+
+Messages:
+
+- `fixedSleep`: Fixed timed wait in a test delays CI and races the scheduler. Wait for an observable condition with expect.poll/.toPass or an event gate/deferred instead. Good example: export const waitForReady = async (isReady: () => boolean) => {
+  await expect.poll(isReady, { timeout: 1_000 }).toBe(true);
+};
+export const since = new Date("2026-01-01T00:00:00Z");
+- `waitForTimeout`: Playwright waitForTimeout is a fixed timed wait. Wait for a condition or assertion (auto-waiting, expect.poll, or toPass) instead. Good example: export const waitForReady = async (isReady: () => boolean) => {
+  await expect.poll(isReady, { timeout: 1_000 }).toBe(true);
+};
+export const since = new Date("2026-01-01T00:00:00Z");
+- `wallClock`: {{what}} reads the wall clock, so this test depends on when it runs. Fix the time with vi.useFakeTimers()/vi.setSystemTime(value), or use a fixed date literal. Good example: export const waitForReady = async (isReady: () => boolean) => {
+  await expect.poll(isReady, { timeout: 1_000 }).toBe(true);
+};
+export const since = new Date("2026-01-01T00:00:00Z");
+
+Good example:
+
+```ts
+export const waitForReady = async (isReady: () => boolean) => {
+  await expect.poll(isReady, { timeout: 1_000 }).toBe(true);
+};
+export const since = new Date("2026-01-01T00:00:00Z");
 ```
 
 ### tranquility/typed-suppression

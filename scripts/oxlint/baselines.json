@@ -1,4 +1,26 @@
 {
   "version": 1,
-  "rules": {}
+  "rules": {
+    "tranquility/test-determinism": {
+      "apps/desktop/test/app-lifecycle.test.ts": 1,
+      "apps/desktop/test/app-shell.test.tsx": 1,
+      "apps/desktop/test/connected-folder-transport.test.ts": 1,
+      "apps/desktop/test/coordinators.test.ts": 8,
+      "apps/desktop/test/dev-supervisor.test.ts": 3,
+      "apps/desktop/test/dictation-coordinator.test.ts": 1,
+      "apps/desktop/test/google-drive-api.test.ts": 2,
+      "apps/desktop/test/mcp-http-server.test.ts": 1,
+      "apps/desktop/test/provider-fs-worker.test.ts": 2,
+      "apps/desktop/test/read-aloud-controller.test.ts": 1,
+      "apps/desktop/test/read-aloud-stop.test.tsx": 8,
+      "apps/desktop/test/sync-engine.test.ts": 1,
+      "apps/desktop/test/tray-controller.test.ts": 1,
+      "apps/desktop/test/tray-read-aloud-integration.test.ts": 1,
+      "apps/desktop/test/tts-coordinator.test.ts": 2,
+      "packages/mcp-bridge/test/client-hardening.test.ts": 5,
+      "packages/mcp-bridge/test/discovery.test.ts": 1,
+      "packages/mcp-bridge/test/library-entrypoints.test.ts": 1,
+      "packages/mcp-bridge/test/mcp-bridge.test.ts": 4
+    }
+  }
 }

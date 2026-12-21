@@ -5,6 +5,7 @@ import { noNodeBuiltinsInSandboxedCodeRule } from "./rules/no-node-builtins-in-s
 import { noTypeEscapesRule } from "./rules/no-type-escapes.ts";
 import { noZodInIpcPreloadRule } from "./rules/no-zod-in-ipc-preload.ts";
 import { ruleViaFactoryRule } from "./rules/rule-via-factory.ts";
+import { testDeterminismRule } from "./rules/test-determinism.ts";
 import { typedSuppressionRule } from "./rules/typed-suppression.ts";
 
 export const tranquilityRules: Record<string, ContractRule> = {
@@ -13,6 +14,7 @@ export const tranquilityRules: Record<string, ContractRule> = {
   "no-node-builtins-in-sandboxed-code": noNodeBuiltinsInSandboxedCodeRule,
   "no-zod-in-ipc-preload": noZodInIpcPreloadRule,
   "no-type-escapes": noTypeEscapesRule,
+  "test-determinism": testDeterminismRule,
   "typed-suppression": typedSuppressionRule,
 };
 
