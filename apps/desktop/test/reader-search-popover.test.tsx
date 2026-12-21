@@ -122,7 +122,7 @@ describe("ReaderSearchPopover", () => {
       "right-8",
       "z-30",
       "w-80",
-      "max-w-[calc(100vw-2rem)]",
+      "max-w-(--tq-layout-popover-max-width-viewport)",
     );
     expect(dialog).not.toHaveClass("tq-glass", "p-panel-padding");
     const pill = dialog.querySelector(".tq-glass");
@@ -286,7 +286,7 @@ describe("ReaderSearchPopover", () => {
     expect(within(dialog).getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     const counter = within(dialog).getByText("1/2");
     expect(counter).not.toHaveClass("hidden");
-    expect(counter).toHaveClass("font-mono", "text-[11px]", "tabular-nums");
+    expect(counter).toHaveClass("font-mono", "text-mono-sm", "tabular-nums");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Next match" }));
     expect(callbacks.onStepMatch).toHaveBeenLastCalledWith(1);

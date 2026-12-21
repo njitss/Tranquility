@@ -4,6 +4,7 @@ import {
   FolderOpen,
   GoogleDriveIcon,
   Icon,
+  IconButton,
   Link2Off,
   LoaderCircle,
   Pause,
@@ -17,7 +18,6 @@ import {
   GoogleDriveRemoteFilesPanel,
   type RemoteFilesState,
 } from "./GoogleDriveRemoteFilesPanel.js";
-import { ICON_ACTION_CLASS } from "./storageCopy.js";
 
 export interface SyncStatusPresentation {
   label: string;
@@ -92,7 +92,7 @@ export function ConnectedSyncPanel({
               <span
                 title="Google Drive app data folder"
                 aria-label="Sync provider: Google Drive"
-                className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                className="font-mono text-mono-sm leading-snug text-on-surface-variant truncate"
               >
                 Sync provider: Google Drive
               </span>
@@ -107,7 +107,7 @@ export function ConnectedSyncPanel({
               <span
                 title={syncState.connectedFolderPath}
                 aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
-                className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                className="font-mono text-mono-sm leading-snug text-on-surface-variant truncate"
               >
                 Sync folder: {syncState.connectedFolderPath}
               </span>
@@ -128,12 +128,12 @@ export function ConnectedSyncPanel({
                 {status.label}
               </span>
               {status.detail && syncState.phase !== "error" ? (
-                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                <span className="font-ui text-ui-sm leading-snug text-on-surface-variant">
                   {status.detail}
                 </span>
               ) : null}
               {showPending ? (
-                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                <span className="font-ui text-ui-sm leading-snug text-on-surface-variant">
                   {syncState.pendingCount === 1
                     ? "1 item still downloading"
                     : `${syncState.pendingCount} items still downloading`}
@@ -141,7 +141,7 @@ export function ConnectedSyncPanel({
               ) : null}
             </output>
             {status.detail && syncState.phase === "error" ? (
-              <p role="alert" className="m-0 font-ui text-[11px] leading-snug text-status-err">
+              <p role="alert" className="m-0 font-ui text-ui-sm leading-snug text-status-err">
                 {status.detail}
               </p>
             ) : null}
@@ -149,57 +149,57 @@ export function ConnectedSyncPanel({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
+          <IconButton
+            variant="ghost"
+            size="md"
             aria-label={isSyncing ? "Syncing…" : "Sync now"}
             title={isSyncing ? "Syncing…" : "Sync now"}
             aria-busy={isSyncing ? true : undefined}
             disabled={!syncNowEnabled}
             onClick={onSyncNow}
-            className={ICON_ACTION_CLASS}
           >
             <Icon
               icon={isSyncing ? LoaderCircle : RefreshCw}
               size="sm"
               className={isSyncing ? "animate-spin" : undefined}
             />
-          </button>
+          </IconButton>
           {isPaused ? (
-            <button
-              type="button"
+            <IconButton
+              variant="ghost"
+              size="md"
               aria-label="Resume"
               title="Resume"
               disabled={controlsDisabled}
               onClick={onResume}
-              className={ICON_ACTION_CLASS}
             >
               <Icon icon={Play} size="sm" />
-            </button>
+            </IconButton>
           ) : (
-            <button
-              type="button"
+            <IconButton
+              variant="ghost"
+              size="md"
               aria-label="Pause"
               title="Pause"
               disabled={controlsDisabled}
               onClick={onPause}
-              className={ICON_ACTION_CLASS}
             >
               <Icon icon={Pause} size="sm" />
-            </button>
+            </IconButton>
           )}
-          <button
+          <IconButton
+            variant="danger"
+            size="md"
             ref={disconnectTriggerRef}
-            type="button"
             aria-label="Disconnect"
             title="Disconnect"
             aria-expanded={confirmingDisconnect}
             aria-controls={disconnectConfirmId}
             disabled={controlsDisabled}
             onClick={onOpenDisconnectConfirm}
-            className={cn(ICON_ACTION_CLASS, "hover:bg-error-container/40 hover:text-error")}
           >
             <Icon icon={Link2Off} size="sm" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -238,7 +238,7 @@ export function ConnectedSyncPanel({
               </Button>
             </div>
             {disconnectError ? (
-              <p role="alert" className="m-0 font-ui text-[11px] text-status-err">
+              <p role="alert" className="m-0 font-ui text-ui-sm text-status-err">
                 Couldn’t disconnect. Try again.
               </p>
             ) : null}

@@ -1,14 +1,7 @@
 import {
-  AlertCircle,
-  Button,
   Icon,
   Modal,
   Palette,
-  Plus,
-  SegmentedControl,
-  Text,
-  X,
-  cn,
   resolveAppTheme,
   useSystemPrefersDark,
 } from "@tranquility/design-system";
@@ -36,7 +29,6 @@ import { ThemeLibraryPicker } from "./ThemeLibraryPicker.js";
 import { ThemeModalHeader } from "./ThemeModalHeader.js";
 import { ThemeNameBaseEditor } from "./ThemeNameBaseEditor.js";
 import { ThemeRoleColorList } from "./ThemeRoleColorList.js";
-import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 export const APP_THEME_NAME_ERRORS = {
   empty: "Enter a theme name.",
@@ -53,12 +45,6 @@ const THEME_PRESET_LABELS: Record<AppTheme, string> = {
   light: "Light",
   dark: "Dark",
 };
-
-const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
-  { value: "standard", label: "Standard" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 const APP_ROLE_ROWS: ReadonlyArray<{
   key: AppThemeRole;
@@ -905,7 +891,7 @@ function AppThemeModalContent({
                 id="app-theme-preview"
                 data-testid="app-theme-preview"
                 aria-hidden="true"
-                className="rounded-default border border-outline-variant/70 overflow-hidden grid grid-cols-[112px_1fr]"
+                className="rounded-default border border-outline-variant/70 overflow-hidden grid grid-cols-[var(--tq-layout-settings-theme-preview-sidebar-width)_1fr]"
                 style={{
                   backgroundColor: resolvedColors.background,
                   color: resolvedColors.primaryText,
@@ -916,18 +902,18 @@ function AppThemeModalContent({
                   className="p-2.5 border-r border-outline-variant/50 flex flex-col gap-1.5"
                   style={{ backgroundColor: resolvedColors.background }}
                 >
-                  <span className="font-label text-[10px] font-semibold uppercase tracking-wider opacity-60 px-1.5">
+                  <span className="font-label text-label-md font-semibold uppercase tracking-wider opacity-60 px-1.5">
                     Library
                   </span>
                   <div
                     data-testid="app-preview-pill"
-                    className="px-2 py-1 rounded-default text-[11px] font-medium flex items-center gap-1.5"
+                    className="px-2 py-1 rounded-default text-ui-sm font-medium flex items-center gap-1.5"
                     style={{
                       backgroundColor: resolvedColors.accent,
                       color: resolvedColors.onAccent,
                     }}
                   >
-                    <Icon icon={Palette} size={13} />
+                    <Icon icon={Palette} size="xs" />
                     <span>Appearance</span>
                   </div>
                 </div>
@@ -938,10 +924,12 @@ function AppThemeModalContent({
                     style={{ backgroundColor: resolvedColors.cardSurface }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-headline text-[13px] font-semibold">Reading Room</span>
+                      <span className="font-headline text-title-md font-semibold">
+                        Reading Room
+                      </span>
                       <span
                         data-testid="app-preview-button"
-                        className="px-2 py-0.5 rounded-default text-[11px] font-medium"
+                        className="px-2 py-0.5 rounded-default text-ui-sm font-medium"
                         style={{
                           backgroundColor: resolvedColors.accent,
                           color: resolvedColors.onAccent,
@@ -952,7 +940,7 @@ function AppThemeModalContent({
                     </div>
                     <p
                       data-testid="app-preview-muted"
-                      className="m-0 font-ui text-[11px]"
+                      className="m-0 font-ui text-ui-sm"
                       style={{ color: resolvedColors.mutedText }}
                     >
                       Warm chrome with{" "}
