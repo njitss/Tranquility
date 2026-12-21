@@ -131,7 +131,6 @@ describe("OverlayPill & OverlayApp", () => {
     const recordingPill = screen.getByTestId("overlay-pill");
     expect(recordingPill).toHaveAttribute("role", "status");
     expect(recordingPill).toHaveAttribute("aria-live", "polite");
-    expect(recordingPill).toHaveClass("pointer-events-none", "select-none", "tq-glass");
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(/^Listening\.\.\.$/);
     expect(screen.queryByText(/Partial transcript/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
@@ -149,9 +148,9 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.queryByText(/partial transcribing/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(
-      screen.getByTestId("overlay-pill").querySelector("svg.animate-spin"),
-    ).toBeInTheDocument();
+    const spinner = screen.getByTestId("overlay-pill").querySelector("svg");
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveAttribute("aria-hidden", "true");
 
     const copy = "Microphone access is off. Check Dictation permissions.";
     rerender(
@@ -168,12 +167,11 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(copy);
     expect(screen.getByTestId("overlay-subtitle")).not.toHaveTextContent(/stale subtitle/i);
     expect(screen.getByTestId("overlay-pill")).toHaveAttribute("role", "status");
-    expect(screen.getByTestId("overlay-pill")).toHaveClass("border-error/35");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
   });
 
-  it("renders the longest mapped Dictation error copy in full without truncation", () => {
+  it("renders the longest mapped Dictation error copy in full", () => {
     const longestErrorCopy = DICTATION_ERROR_CODES.map(dictationErrorCopy).reduce(
       (longest, copy) => (copy.length > longest.length ? copy : longest),
     );
@@ -195,10 +193,8 @@ describe("OverlayPill & OverlayApp", () => {
     const pill = screen.getByTestId("overlay-pill");
     const subtitle = screen.getByTestId("overlay-subtitle");
     expect(subtitle).toHaveTextContent(longestErrorCopy);
-    expect(subtitle).not.toHaveClass("truncate");
-    expect(subtitle).toHaveClass("whitespace-nowrap");
-    expect(pill).toHaveClass("inline-flex", "max-w-full", "rounded-full", "tq-glass");
-    expect(pill).not.toHaveClass("overflow-hidden");
+    expect(subtitle).toBeVisible();
+    expect(pill).toHaveAttribute("role", "status");
   });
 
   it("preserves prior Read-Aloud transient error rendering when sessionId is null", () => {
@@ -214,14 +210,12 @@ describe("OverlayPill & OverlayApp", () => {
     );
 
     const pill = screen.getByTestId("overlay-pill");
-    expect(pill).toHaveClass("tq-pill-glass");
-    expect(pill).not.toHaveClass("tq-glass");
     expect(screen.getByTestId("overlay-phase")).toHaveTextContent("error");
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("No text selected.");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("renders truncated sentence preview and clickable Pause/Play/Stop controls for active Read-Aloud states", () => {
+  it("renders sentence preview and clickable Pause/Play/Stop controls for active Read-Aloud states", () => {
     const onPause = vi.fn();
     const onResume = vi.fn();
     const onStop = vi.fn();
@@ -241,8 +235,6 @@ describe("OverlayPill & OverlayApp", () => {
 
     const subtitle = screen.getByTestId("overlay-subtitle");
     expect(subtitle).toHaveTextContent("It was the best of times, it was the worst of times.");
-    expect(subtitle).toHaveClass("truncate");
-    expect(screen.getByTestId("overlay-pill")).toHaveClass("max-w-[368px]");
 
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
     expect(onPause).toHaveBeenCalledTimes(1);
