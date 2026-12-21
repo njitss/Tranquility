@@ -1,6 +1,7 @@
 import {
   CancelModelDownloadRequestSchema,
   CreateCustomVoiceRequestSchema,
+  type CustomVoiceExportResult,
   CustomVoiceIdSchema,
   DICTATION_AVAILABLE,
   DeleteModelCacheRequestSchema,
@@ -84,6 +85,10 @@ export interface LibraryBackupIpcPort {
   cancelLibraryRestore(restoreToken: string): Promise<void>;
 }
 
+export interface VoiceTransferIpcPort {
+  exportCustomVoice(voiceId: string): Promise<CustomVoiceExportResult>;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
@@ -92,6 +97,7 @@ export interface IpcHandlerOptions {
   updateService?: UpdateServiceIpcPort;
   sync?: StorageSyncIpcPort;
   libraryBackup?: LibraryBackupIpcPort;
+  voiceTransfer?: VoiceTransferIpcPort;
   onLibraryMutated?: (event: LibraryChangeEvent) => void;
 }
 
@@ -315,6 +321,15 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.VOICES_GET_AUDIO, (_event, rawId: unknown) => {
     const id = CustomVoiceIdSchema.parse(rawId);
     return controller.getCustomVoiceAudio(id);
+  });
+  const unavailableVoiceTransfer = (): Promise<never> =>
+    Promise.reject(new Error("Voice transfer service is unavailable."));
+  ipcMain.handle(IPC_CHANNELS.VOICES_EXPORT, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    if (!options.voiceTransfer) {
+      return unavailableVoiceTransfer();
+    }
+    return options.voiceTransfer.exportCustomVoice(id);
   });
   ipcMain.handle(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, (_event, rawRequest: unknown) => {
     const req = VoiceDesignPreviewRequestSchema.parse(rawRequest);
