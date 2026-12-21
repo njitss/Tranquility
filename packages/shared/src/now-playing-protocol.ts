@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const NOW_PLAYING_PROTOCOL_VERSION = 1 as const;
+export const READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE = "Tranquility Read-Aloud";
+export const READ_ALOUD_NOW_PLAYING_ARTIST = "Tranquility";
 
 const protocolVersion = z.literal(NOW_PLAYING_PROTOCOL_VERSION);
 

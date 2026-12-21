@@ -196,6 +196,7 @@ export class AppController {
     dictation: { ...DEFAULT_DICTATION_STATUS },
     modelDownloads: {},
     readAloudTimer: { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT },
+    nativeNowPlayingAvailable: false,
   };
 
   private readonly stateListeners = new Set<(state: DesktopAppState) => void>();
@@ -207,6 +208,8 @@ export class AppController {
   private unsubModelEvents: (() => void) | null = null;
   private unsubDictationStatus: (() => void) | null = null;
   private unsubHotkeyResults: (() => void) | null = null;
+  private unsubNowPlayingAvailability: (() => void) | null = null;
+  private nativeNowPlayingAvailable = false;
   private dictationDownloadGeneration = 0;
   private dictationDownloadInFlight = false;
   private hotkeyResults: HotkeyRegistrationResult[] = [];
@@ -263,8 +266,21 @@ export class AppController {
       onStopPlayback: (request) => this.sleepTimerStopHandler?.(request),
     });
 
+    const nowPlayingAdapter = deps.nowPlaying ?? null;
+    this.nativeNowPlayingAvailable = nowPlayingAdapter?.isAvailable?.() ?? false;
+    if (this.nativeNowPlayingAvailable) {
+      this.state = { ...this.state, nativeNowPlayingAvailable: true };
+    }
+    this.unsubNowPlayingAvailability =
+      nowPlayingAdapter?.subscribeAvailability?.((available) => {
+        if (this.nativeNowPlayingAvailable === available) {
+          return;
+        }
+        this.nativeNowPlayingAvailable = available;
+        this.setState({ nativeNowPlayingAvailable: available });
+      }) ?? null;
     this.nowPlaying = new ReadAloudNowPlayingController({
-      bridge: deps.nowPlaying ?? null,
+      bridge: nowPlayingAdapter,
       dispatchCommand: async (command) => {
         try {
           if (this.readAloudCommandHandler) {
@@ -1061,6 +1077,8 @@ export class AppController {
 
   private async disposeInternal(): Promise<void> {
     this.invalidateDictationDownload();
+    this.unsubNowPlayingAvailability?.();
+    this.unsubNowPlayingAvailability = null;
     this.sleepTimer.dispose();
     const sessionCleanups: Array<Promise<void>> = [];
     try {

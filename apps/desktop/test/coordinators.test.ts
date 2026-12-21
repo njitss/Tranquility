@@ -238,6 +238,7 @@ class FakeNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
     { type: "update"; presentation: ReadAloudNowPlayingPresentation } | { type: "clear" }
   > = [];
   private remoteListener: ((command: ReadAloudNowPlayingRemoteCommand) => void) | null = null;
+  private readonly availabilityListeners = new Set<(available: boolean) => void>();
 
   start(onRemoteCommand: (command: ReadAloudNowPlayingRemoteCommand) => void): void {
     this.started = true;
@@ -254,6 +255,23 @@ class FakeNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
 
   isAvailable(): boolean {
     return this.available;
+  }
+
+  subscribeAvailability(listener: (available: boolean) => void): () => void {
+    this.availabilityListeners.add(listener);
+    return () => {
+      this.availabilityListeners.delete(listener);
+    };
+  }
+
+  setAvailable(available: boolean): void {
+    if (this.available === available) {
+      return;
+    }
+    this.available = available;
+    for (const listener of [...this.availabilityListeners]) {
+      listener(available);
+    }
   }
 
   async dispose(): Promise<void> {
@@ -1958,6 +1976,20 @@ describe("AppController & Coordinators", () => {
       }),
     );
     expect(workerClient.loadCalls).toHaveLength(1);
+
+    await controller.dispose();
+  });
+
+  it("publishes native Now Playing bridge availability in AppController state", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    nowPlaying.available = false;
+    const { controller } = await createHarness({ nowPlaying });
+
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(false);
+    nowPlaying.setAvailable(true);
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(true);
+    nowPlaying.setAvailable(false);
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(false);
 
     await controller.dispose();
   });
