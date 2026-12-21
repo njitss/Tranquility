@@ -6,6 +6,30 @@ import {
 } from "../src/main/core/google-drive-api.js";
 import { GoogleDriveAccessTokenError } from "../src/main/core/google-drive-oauth.js";
 
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  let resolveDelay!: () => void;
+  let rejectDelay!: (error: unknown) => void;
+  const promise = new Promise<void>((resolve, reject) => {
+    resolveDelay = resolve;
+    rejectDelay = reject;
+  });
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const onAbort = () => {
+    if (timer !== null) clearTimeout(timer);
+    rejectDelay(new DOMException("Aborted", "AbortError"));
+  };
+  if (signal?.aborted) {
+    onAbort();
+    return promise;
+  }
+  timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort);
+    resolveDelay();
+  }, ms);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return promise;
+}
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -238,17 +262,7 @@ describe("GoogleDriveApiClient", () => {
         putCalls += 1;
         contentRanges.push(new Headers(init.headers).get("Content-Range") ?? "");
         const signal = init?.signal;
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, 30);
-          signal?.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              reject(new DOMException("Aborted", "AbortError"));
-            },
-            { once: true },
-          );
-        });
+        await abortableDelay(30, signal);
         if (putCalls === 1) {
           return new Response(null, {
             status: 308,
@@ -267,14 +281,21 @@ describe("GoogleDriveApiClient", () => {
       resumableThresholdBytes: 0,
       uploadBaseUrl: "https://upload.example.test",
     });
-    await expect(
-      client.uploadFile({
+    vi.useFakeTimers();
+    try {
+      const upload = client.uploadFile({
         parentId: "parent",
         name: "large.epub",
         mimeType: "application/epub+zip",
         bytes,
-      }),
-    ).resolves.toMatchObject({ id: "chunked-file" });
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(30);
+      await vi.advanceTimersByTimeAsync(30);
+      await expect(upload).resolves.toMatchObject({ id: "chunked-file" });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(putCalls).toBe(2);
     expect(contentRanges).toEqual([
       `bytes 0-${chunkSize - 1}/${bytes.byteLength}`,
@@ -776,22 +797,12 @@ describe("GoogleDriveApiClient", () => {
       const encoder = new TextEncoder();
       const reader = {
         read: () =>
-          new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
-            const abortError = () => reject(new DOMException("Aborted", "AbortError"));
-            if (signal?.aborted) {
-              abortError();
-              return;
+          abortableDelay(40, signal).then(() => {
+            if (chunksRead < chunkCount) {
+              chunksRead += 1;
+              return { done: false, value: encoder.encode("chunk") };
             }
-            signal?.addEventListener("abort", abortError, { once: true });
-            setTimeout(() => {
-              signal?.removeEventListener("abort", abortError);
-              if (chunksRead < chunkCount) {
-                chunksRead += 1;
-                resolve({ done: false, value: encoder.encode("chunk") });
-              } else {
-                resolve({ done: true, value: undefined });
-              }
-            }, 40);
+            return { done: true, value: undefined };
           }),
         releaseLock: () => undefined,
       };
@@ -808,8 +819,18 @@ describe("GoogleDriveApiClient", () => {
       timeoutMs: 150,
       maxAttempts: 1,
     });
-    const bytes = await client.downloadFile("file-1");
-    expect(new TextDecoder().decode(bytes)).toBe("chunk".repeat(chunkCount));
+    vi.useFakeTimers();
+    try {
+      const download = client.downloadFile("file-1");
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < chunkCount + 1; i += 1) {
+        await vi.advanceTimersByTimeAsync(40);
+      }
+      const bytes = await download;
+      expect(new TextDecoder().decode(bytes)).toBe("chunk".repeat(chunkCount));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aborts retry backoff waits when the request signal aborts", async () => {

@@ -8,6 +8,7 @@ import {
   Field,
   FieldLabel,
   Icon,
+  IconButton,
   Info,
   Network,
   Popover,
@@ -60,8 +61,8 @@ export interface NarrationPopoverProps {
 }
 
 const NARRATION_POPOVER_CLASS = cn(
-  "absolute bottom-full right-0 mb-3 z-40 w-[min(620px,calc(100vw-2.5rem))]",
-  "max-h-[min(32rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain",
+  "absolute bottom-full right-0 mb-3 z-40 w-(--tq-layout-popover-narration-width)",
+  "max-h-(--tq-layout-popover-max-height-md) overflow-y-auto overscroll-contain",
   "p-4 flex flex-col gap-3.5",
 );
 
@@ -289,13 +290,13 @@ export function NarrationPopover({
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2
             id={titleId}
-            className="m-0 font-title text-[15px] font-semibold leading-tight text-on-surface"
+            className="m-0 font-title text-title-md font-semibold leading-tight text-on-surface"
           >
             Narration
           </h2>
           <p
             id={subtitleId}
-            className="m-0 font-ui text-[12px] leading-tight text-on-surface-variant"
+            className="m-0 font-ui text-ui-sm leading-tight text-on-surface-variant"
           >
             For this book
           </p>
@@ -310,16 +311,18 @@ export function NarrationPopover({
           >
             Reset to global
           </Button>
-          <button
+          <IconButton
+            variant="ghost"
+            size="md"
             ref={closeButtonRef}
             type="button"
             aria-label="Close narration settings"
             title="Close narration settings"
             onClick={() => onOpenChange(false)}
-            className="inline-flex items-center justify-center w-7 h-7 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface shrink-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface shrink-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <Icon icon={X} size="sm" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -422,13 +425,13 @@ export function NarrationPopover({
                 <Button
                   variant="utility"
                   size="sm"
-                  className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
+                  className="px-1.5 py-0.5 text-ui-sm text-primary hover:text-primary"
                   onClick={() => onUpdateOverrides({ speed: null })}
                 >
                   Use global
                 </Button>
               ) : (
-                <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                <span className="font-label text-label-md font-medium text-on-surface-variant">
                   Using global
                 </span>
               )
@@ -451,13 +454,13 @@ export function NarrationPopover({
                   <Button
                     variant="utility"
                     size="sm"
-                    className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
+                    className="px-1.5 py-0.5 text-ui-sm text-primary hover:text-primary"
                     onClick={() => onUpdateOverrides({ expressiveness: null })}
                   >
                     Use global
                   </Button>
                 ) : (
-                  <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                  <span className="font-label text-label-md font-medium text-on-surface-variant">
                     Using global
                   </span>
                 )
@@ -470,7 +473,7 @@ export function NarrationPopover({
         </div>
 
         {!effective.supportsExpressiveness && showUnsupportedExpressivenessNote ? (
-          <p className="m-0 flex items-start gap-2 font-ui text-[12px] leading-snug text-on-surface-variant">
+          <p className="m-0 flex items-start gap-2 font-ui text-ui-sm leading-snug text-on-surface-variant">
             <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
             <span>Expressiveness isn’t supported by this Speech Engine.</span>
           </p>
@@ -490,7 +493,7 @@ export function NarrationPopover({
             <span
               role="timer"
               aria-live="off"
-              className="text-right font-mono text-[11px] tabular-nums text-primary"
+              className="text-right font-mono text-mono-sm tabular-nums text-primary"
             >
               {sleepTimer.mode === "end-of-chapter"
                 ? "Stops at the end of this chapter."
@@ -502,7 +505,9 @@ export function NarrationPopover({
           {SLEEP_TIMER_OPTIONS.map((option) => {
             const selected = sleepTimer.mode === option.mode;
             return (
-              <button
+              <Button
+                size="unstyled"
+                variant="utility"
                 key={option.mode}
                 type="button"
                 aria-label={option.ariaLabel}
@@ -510,7 +515,7 @@ export function NarrationPopover({
                 disabled={!sleepTimer.available}
                 onClick={() => onSelectSleepTimer?.(option.mode)}
                 className={cn(
-                  "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
+                  "py-1 rounded-sm font-label text-label-md transition-colors duration-state-change cursor-pointer",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   "disabled:opacity-50 disabled:cursor-not-allowed",
                   selected
@@ -519,7 +524,7 @@ export function NarrationPopover({
                 )}
               >
                 {option.label}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -530,7 +535,7 @@ export function NarrationPopover({
           {noticeEntries.map((entry) => (
             <p
               key={entry.key}
-              className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant"
+              className="m-0 flex items-start gap-2 px-1 font-ui text-ui-sm leading-snug text-on-surface-variant"
             >
               <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
               <span>{entry.text}</span>
@@ -540,14 +545,14 @@ export function NarrationPopover({
       ) : null}
 
       {hasSpokenPlace ? (
-        <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+        <p className="m-0 flex items-start gap-2 px-1 font-ui text-ui-sm leading-snug text-on-surface-variant">
           <Icon icon={Bookmark} size="xs" className="mt-0.5 shrink-0" />
           <span>{SPOKEN_PLACE_RESUME_CAPTION}</span>
         </p>
       ) : null}
 
       {spokenPlaceNotice ? (
-        <output className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+        <output className="m-0 flex items-start gap-2 px-1 font-ui text-ui-sm leading-snug text-on-surface-variant">
           <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
           <span>{spokenPlaceNotice}</span>
         </output>
@@ -557,7 +562,7 @@ export function NarrationPopover({
         <Button
           variant="utility"
           size="sm"
-          className="gap-1 px-2 py-1 text-[12px] text-primary hover:text-primary"
+          className="gap-1 px-2 py-1 text-ui-sm text-primary hover:text-primary"
           onClick={onOpenReadAloudSettings}
         >
           <span>Open Read-Aloud Settings</span>

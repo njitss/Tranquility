@@ -31,7 +31,6 @@ import type {
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
 import {
   SyncEngine,
-  type SyncEngineOptions,
   type SyncTransport,
   type SyncTransportContext,
   type SyncTransportFactory,

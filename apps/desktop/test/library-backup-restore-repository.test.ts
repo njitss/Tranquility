@@ -1161,7 +1161,7 @@ describe("SQLite Library restore transaction", () => {
     repos.push(repo);
     const deleteSpy = vi
       .spyOn(blobStore, "deleteIfUnreferenced")
-      .mockImplementation((kind, sha256, isReferenced, ext) => {
+      .mockImplementation((kind, sha256, _isReferenced, _ext) => {
         if (sha256 === oldSha) {
           throw new Error("old blob delete failed");
         }

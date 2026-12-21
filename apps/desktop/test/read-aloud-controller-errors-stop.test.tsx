@@ -14,6 +14,7 @@ import {
 import {
   createFakeReaderPort,
   createFakeTtsPort,
+  flushPromises,
   overlayState,
 } from "./helpers/read-aloud-controller-fixtures.js";
 
@@ -216,7 +217,7 @@ describe("ReadingRoomReadAloudController — errors stop", () => {
 
     await controller.stop();
     resolvers.shift()?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
     expect(scrollStarts).toEqual(["One sentence."]);
     expect(controller.getSnapshot().status).toBe("idle");
 

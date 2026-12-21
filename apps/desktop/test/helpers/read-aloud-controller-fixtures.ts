@@ -8,6 +8,12 @@ import type {
 } from "@tranquility/shared";
 import type { ReadAloudReaderPort } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
 
+export async function flushPromises(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 export function makeDoc(html: string, lang = "en"): Document {
   const doc = document.implementation.createHTMLDocument("Section");
   doc.documentElement.lang = lang;

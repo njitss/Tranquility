@@ -64,10 +64,7 @@ export type {
   PronunciationValidationErrors,
   UpdatePronunciationEntryInput,
 } from "./pronunciation.js";
-import type {
-  CreatePronunciationEntryInput,
-  PronunciationValidationErrors,
-} from "./pronunciation.js";
+import type { CreatePronunciationEntryInput } from "./pronunciation.js";
 import {
   type SaveSpokenPlaceInput,
   SaveSpokenPlaceInputSchema,
@@ -184,6 +181,9 @@ export const MAX_COLLECTION_DEPTH = 3;
 
 const COLLECTION_ICON_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
+// biome-ignore lint/complexity/useRegexLiterals: ES2022 target does not accept the v-flag literal required for RGI_Emoji.
+const SINGLE_EMOJI_PATTERN = new RegExp("^\\p{RGI_Emoji}$", "v");
+
 function isSingleGrapheme(value: string): boolean {
   if (value.length === 0) {
     return false;
@@ -193,6 +193,10 @@ function isSingleGrapheme(value: string): boolean {
     return Array.from(segments).length === 1;
   }
   return Array.from(value).length === 1;
+}
+
+function isSingleEmoji(value: string): boolean {
+  return SINGLE_EMOJI_PATTERN.test(value);
 }
 
 export const CollectionLucideIconSchema = z
@@ -211,7 +215,7 @@ export const CollectionLucideIconSchema = z
 export const CollectionEmojiIconSchema = z
   .object({
     kind: z.literal("emoji"),
-    emoji: z.string().trim().min(1).refine(isSingleGrapheme, "Emoji icon must be a single emoji"),
+    emoji: z.string().trim().min(1).refine(isSingleEmoji, "Emoji icon must be a single emoji"),
   })
   .strict();
 
@@ -223,11 +227,42 @@ export type CollectionIcon = z.infer<typeof CollectionIconSchema>;
 export type CollectionLucideIcon = z.infer<typeof CollectionLucideIconSchema>;
 export type CollectionEmojiIcon = z.infer<typeof CollectionEmojiIconSchema>;
 
+function isLegacyGraphemeEmojiIcon(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 2 || record.kind !== "emoji") {
+    return false;
+  }
+  if (typeof record.emoji !== "string") {
+    return false;
+  }
+  const trimmed = record.emoji.trim();
+  return trimmed.length > 0 && isSingleGrapheme(trimmed) && !isSingleEmoji(trimmed);
+}
+
+export function parseStoredCollectionIcon(value: unknown): CollectionIcon | null {
+  const parsed = CollectionIconSchema.safeParse(value);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  if (isLegacyGraphemeEmojiIcon(value)) {
+    return null;
+  }
+  return CollectionIconSchema.parse(value);
+}
+
+export const StoredCollectionIconSchema = z.preprocess(
+  (value) => (value === null || value === undefined ? null : parseStoredCollectionIcon(value)),
+  CollectionIconSchema.nullable(),
+);
+
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
   parentId: z.string().min(1).nullable(),
-  icon: CollectionIconSchema.nullable().default(null),
+  icon: StoredCollectionIconSchema,
   createdAt: z.string().min(1),
 });
 export type Collection = z.infer<typeof CollectionSchema>;

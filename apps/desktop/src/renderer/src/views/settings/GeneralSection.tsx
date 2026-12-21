@@ -5,19 +5,17 @@ import {
   Card,
   Icon,
   Mic,
+  SectionHeader,
   Select,
   ShieldCheck,
   SlidersHorizontal,
   Switch,
-  Text,
-  cn,
 } from "@tranquility/design-system";
 import type {
   AppSettings,
   DesktopAppState,
   DockMode,
   PartialAppSettings,
-  PermissionStatus,
   UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useState } from "react";
@@ -204,12 +202,7 @@ export function GeneralSection({
   return (
     <Card variant="shell" data-testid="general-section">
       <div className="flex flex-col gap-gutter-sm">
-        <div className="flex items-center gap-2 px-1.5 py-1">
-          <Icon icon={SlidersHorizontal} size="sm" className="shrink-0 text-on-surface-variant" />
-          <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-            General
-          </h2>
-        </div>
+        <SectionHeader title="General" icon={SlidersHorizontal} className="px-1.5 py-1" />
 
         <div className="flex flex-col gap-2.5">
           {resolvedUpdateState && showUpdates ? (
@@ -419,7 +412,7 @@ export function GeneralSection({
               {permissionError?.key === "microphone" ||
               permissionError?.key === "speechRecognition" ||
               permissionError?.key === "accessibility" ? (
-                <p role="alert" className="m-0 font-ui text-[11px] leading-snug text-status-err">
+                <p role="alert" className="m-0 font-ui text-ui-sm leading-snug text-status-err">
                   {permissionError.message}
                 </p>
               ) : null}

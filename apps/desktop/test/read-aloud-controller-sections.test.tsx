@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, within } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import {
   DEFAULT_READER_FORMATTING,
   type EpubCfi,

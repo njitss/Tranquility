@@ -151,7 +151,7 @@ describe("discovery & loopback validation", () => {
         url: `HTTP://127.0.0.1:${port}`,
         token,
         pid: process.pid,
-        started_at: new Date().toISOString(),
+        started_at: "2026-01-01T00:00:00.000Z",
       }),
       "utf-8",
     );

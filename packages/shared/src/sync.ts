@@ -12,8 +12,8 @@ import {
   BOOK_COVER_EXTENSIONS,
   BookCoverToneSchema,
   ChapterSchema,
-  CollectionIconSchema,
   EpubCfiSchema,
+  StoredCollectionIconSchema,
 } from "./library.js";
 import {
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
@@ -115,7 +115,7 @@ export const SyncCollectionRecordSchema = z
   .object({
     ...syncCollectionRecordBaseShape,
     parentId: z.string().min(1).nullable(),
-    icon: CollectionIconSchema.nullable().default(null),
+    icon: StoredCollectionIconSchema,
   })
   .strict();
 export type SyncCollectionRecord = z.infer<typeof SyncCollectionRecordSchema>;

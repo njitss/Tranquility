@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Text,
 } from "@tranquility/design-system";
-import type { DesktopAppState, PermissionStatus } from "@tranquility/shared";
+import type { DesktopAppState } from "@tranquility/shared";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { PermissionActionButton } from "./PermissionActionButton.js";
 import { PermissionStatusIcon } from "./PermissionStatusIcon.js";
@@ -171,7 +171,7 @@ export function ReadAloudShortcutCard({
           ) : null}
         </div>
         {permissionError?.key === "inputMonitoring" ? (
-          <p role="alert" className="m-0 py-2 font-ui text-[11px] leading-snug text-status-err">
+          <p role="alert" className="m-0 py-2 font-ui text-ui-sm leading-snug text-status-err">
             {permissionError.message}
           </p>
         ) : null}

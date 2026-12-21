@@ -1,4 +1,4 @@
-import { Button, Check, Icon, Input, X, cn } from "@tranquility/design-system";
+import { Button, Check, Icon, IconButton, Input, X, cn } from "@tranquility/design-system";
 import type { CollectionIcon } from "@tranquility/shared";
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 import { CollectionIconFormButton } from "../CollectionIconFormButton.js";
@@ -71,7 +71,7 @@ export function InlineCollectionComposer({
       onSubmit={(event) => void onSubmit(event)}
       className={cn("flex items-center gap-gutter-xs pt-gutter-xs pb-gutter-xs", className)}
     >
-      <input
+      <Input
         ref={inputRef}
         aria-label="Collection name"
         placeholder="New Collection Inside…"
@@ -82,25 +82,29 @@ export function InlineCollectionComposer({
         className="min-w-0 flex-1 rounded-sm border border-outline-variant bg-surface-container-low px-2 py-0.5 font-ui text-ui-md text-on-surface placeholder:text-outline transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
       />
       <CollectionIconFormButton icon={icon} disabled={submitting} onClick={onChooseIcon} />
-      <button
+      <IconButton
+        variant="ghost"
+        size="sm"
         type="button"
         aria-label="Cancel"
         title="Cancel"
         onClick={onCancel}
         disabled={submitting}
-        className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+        className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon={X} size="xs" />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
+        variant="primary"
+        size="sm"
         type="submit"
         aria-label="Create"
         title="Create"
         disabled={submitting || !value.trim()}
-        className="w-6 h-6 rounded-sm inline-flex items-center justify-center bg-primary text-on-primary shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+        className="inline-flex items-center justify-center bg-primary text-on-primary shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon={Check} size="xs" />
-      </button>
+      </IconButton>
     </form>
   );
 }
