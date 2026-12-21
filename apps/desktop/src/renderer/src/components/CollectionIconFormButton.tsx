@@ -1,3 +1,4 @@
+import { IconButton } from "@tranquility/design-system";
 import type { CollectionIcon } from "@tranquility/shared";
 import { CollectionIcon as CollectionIconRenderer } from "./CollectionIcon.js";
 
@@ -16,16 +17,17 @@ export function CollectionIconFormButton({
   onClick,
 }: CollectionIconFormButtonProps) {
   return (
-    <button
-      type="button"
+    <IconButton
+      variant="ghost"
+      size="lg"
       aria-label="Choose Collection icon"
       aria-haspopup="dialog"
       title="Choose icon"
       onClick={onClick}
       disabled={disabled}
-      className="h-8 w-8 rounded-sm border border-outline-variant bg-surface-container-low hover:bg-surface-container inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
+      className="rounded-sm border border-outline-variant bg-surface-container-low hover:bg-surface-container"
     >
       <CollectionIconRenderer icon={icon} size="sm" />
-    </button>
+    </IconButton>
   );
 }

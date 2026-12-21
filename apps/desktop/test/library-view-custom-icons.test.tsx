@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Collection } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
 import {

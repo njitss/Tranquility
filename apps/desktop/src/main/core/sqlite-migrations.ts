@@ -355,7 +355,7 @@ export function runPendingMigrations(
     }
 
     const migrate = db.transaction(() => {
-      const result = migration.up(db) as unknown;
+      const result: unknown = migration.up(db);
       if (
         result !== null &&
         typeof result === "object" &&

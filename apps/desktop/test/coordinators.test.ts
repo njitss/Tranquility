@@ -41,6 +41,13 @@ import {
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 
+async function flushAsyncWork(): Promise<void> {
+  await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public sttState: "unloaded" | "ready" = "unloaded";
   public ttsState: "unloaded" | "downloading" | "loading" | "ready" = "unloaded";
@@ -244,6 +251,17 @@ describe("AppController & Coordinators", () => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update({
+      tts: {
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "alba-en",
+      },
+      stt: {
+        providerId: "mock-stt",
+        modelId: "mock-stt-base",
+      },
+    });
     if (resolvedOptions.preloadReadAloudModel) {
       settingsStore.update({ general: { preloadReadAloudModel: true } });
     }
@@ -283,6 +301,76 @@ describe("AppController & Coordinators", () => {
     for (const dir of dirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("migrates legacy mock TTS settings to the first available real provider when the worker exposes no mock provider", async () => {
+    const kokoroProvider = {
+      id: "kokoro-tts",
+      name: "Kokoro-82M",
+      kind: "tts",
+      version: "1.0.0",
+      description: "Local Kokoro speech",
+      capabilities: {
+        streaming_input: false,
+        streaming_output: true,
+        native_speed: true,
+        voice_cloning: false,
+        offline: true,
+        native_pitch: false,
+        expressiveness: false,
+      },
+      supported_languages: ["en"],
+      voices: [{ id: "af_heart", name: "Heart", language: "en", gender: "female" }],
+      settings_schema: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      models: [
+        {
+          id: "mlx-community/Kokoro-82M-bf16",
+          name: "Kokoro-82M (BF16)",
+          provider_id: "kokoro-tts",
+          kind: "tts",
+          installed: true,
+          size_bytes: null,
+          state: "unloaded",
+          supported_languages: ["en"],
+          voices: [{ id: "af_heart", name: "Heart", language: "en", gender: "female" }],
+          hardware: {
+            cpu: true,
+            cuda: false,
+            mps: true,
+            estimated_ram_mb: 100,
+            compatible: true,
+            reason: null,
+          },
+          settings_schema: {
+            type: "object",
+            properties: {},
+            required: [],
+            additionalProperties: false,
+          },
+        },
+      ],
+      active_model_id: null,
+      state: "unloaded",
+      error_message: null,
+    } satisfies ProvidersResponse["tts"][number];
+
+    const { controller } = await createHarness({
+      configureWorker: (worker) => {
+        worker.listProviders = async () => ({ stt: [], tts: [kokoroProvider] });
+      },
+    });
+
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    await controller.dispose();
   });
 
   it("cancels active Read-Aloud, disposes adapters, unloads STT/TTS models, and closes the worker on dispose", async () => {
@@ -1034,7 +1122,7 @@ describe("AppController & Coordinators", () => {
           sessionId: null,
         });
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushAsyncWork();
 
       expect(workerClient.speakCalls).toHaveLength(0);
       expect(unhandled).toEqual([]);
@@ -1087,7 +1175,7 @@ describe("AppController & Coordinators", () => {
 
     adapters.selectionCapture.nextSelection = "Latest selection.";
     adapters.hotkeys.triggerDown("speak_selection");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     workerClient.ttsState = "ready";
     workerClient.emitModelEvent({
       type: "model_state",
@@ -1099,7 +1187,7 @@ describe("AppController & Coordinators", () => {
     });
 
     await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(1);
     expect(workerClient.speakCalls[0]?.text).toBe("Latest selection.");
     await vi.waitFor(() => {
@@ -1148,7 +1236,7 @@ describe("AppController & Coordinators", () => {
     });
     expect(workerClient.speakCalls).toHaveLength(0);
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
 
     adapters.selectionCapture.nextSelection = "Still downloading.";
@@ -1158,7 +1246,7 @@ describe("AppController & Coordinators", () => {
         "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
     expect(workerClient.loadCalls.filter((call) => call.kind === "tts")).toHaveLength(1);
 
@@ -1658,7 +1746,7 @@ describe("AppController & Coordinators", () => {
       state: "ready",
       error_message: null,
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay.errorMessage).toBeNull();
 
     await controller.dispose();
@@ -1692,7 +1780,7 @@ describe("AppController & Coordinators", () => {
     const controlCallsBefore = workerClient.controlCalls.length;
 
     await controller.updateSettings({ general: { preloadReadAloudModel: false } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(workerClient.unloadCalls).toHaveLength(0);
     expect(workerClient.controlCalls).toHaveLength(controlCallsBefore);
     expect(workerClient.ttsState).toBe("ready");
@@ -1753,7 +1841,7 @@ describe("AppController & Coordinators", () => {
     });
 
     await vi.waitFor(() => expect(ttsLoadAttempts).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay).toMatchObject({
       phase: "idle",
       errorMessage: null,

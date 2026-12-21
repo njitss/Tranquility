@@ -46,7 +46,9 @@ export function ThemeConfirmView({
         </p>
       ) : null}
       <div className="flex items-center justify-end gap-2 pt-1">
-        <button
+        <Button
+          size="unstyled"
+          variant="secondary"
           ref={confirmCancelRef}
           type="button"
           disabled={busy}
@@ -54,7 +56,7 @@ export function ThemeConfirmView({
           onClick={onCancel}
         >
           Cancel
-        </button>
+        </Button>
         <Button
           variant={variant === "reset" ? "primary" : "danger"}
           size="sm"

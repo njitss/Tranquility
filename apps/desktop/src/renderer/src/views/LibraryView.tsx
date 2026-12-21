@@ -21,6 +21,7 @@ import {
 } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "../components/CollectionIcon.js";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
+import { pickContinueReadingBook } from "../lib/continue-reading.js";
 import { BookCollection } from "./library/BookCollection.js";
 import { BookDetailsModal } from "./library/BookDetailsModal.js";
 import { BookOptionsMenu } from "./library/BookOptionsMenu.js";
@@ -73,27 +74,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function hasOpenLibraryOverlay(): boolean {
   return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
-}
-
-function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
-  let latest: Book | null = null;
-  let latestOpenedAt = "";
-  for (const book of books) {
-    if (!book.lastOpenedAt) {
-      continue;
-    }
-    if (!latest) {
-      latest = book;
-      latestOpenedAt = book.lastOpenedAt;
-      continue;
-    }
-    const cmp = book.lastOpenedAt.localeCompare(latestOpenedAt);
-    if (cmp > 0 || (cmp === 0 && book.addedAt.localeCompare(latest.addedAt) > 0)) {
-      latest = book;
-      latestOpenedAt = book.lastOpenedAt;
-    }
-  }
-  return latest;
 }
 
 /**
@@ -733,7 +713,7 @@ export function LibraryView({
   );
 
   const continueBook = useMemo(
-    () => (activeCollectionId === null ? pickMostRecentlyReadBook(books) : null),
+    () => (activeCollectionId === null ? pickContinueReadingBook(books) : null),
     [activeCollectionId, books],
   );
 
@@ -756,8 +736,16 @@ export function LibraryView({
       }
       const fromSelection = selectedBookIds.has(book.id);
       const draggedBookIds = fromSelection ? selectedBooks.map((entry) => entry.id) : [book.id];
-      if (!fromSelection) {
-        clearBookSelection();
+      if (!fromSelection && selectedBookIds.size > 0) {
+        // Clearing selection unmounts the selection bar above the grid/list.
+        // Defer that layout shift until after native dragstart so the browser
+        // keeps the drag session alive.
+        const clearAfterDragStart = () => clearBookSelection();
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(clearAfterDragStart);
+        } else {
+          window.setTimeout(clearAfterDragStart, 0);
+        }
       }
       setBookDragNotice({ count: draggedBookIds.length, fromSelection });
       const dataTransfer = event.dataTransfer;
@@ -959,7 +947,7 @@ export function LibraryView({
       ref={librarySectionRef}
       aria-label="Library"
       tabIndex={-1}
-      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
+      className="w-full max-w-(--tq-layout-library-max-width) mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
     >
       {bookDragNotice ? (
         <output

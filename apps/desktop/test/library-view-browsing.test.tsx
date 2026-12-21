@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import type { Book, Collection, LibraryChangeEvent } from "@tranquility/shared";
+import type { LibraryChangeEvent } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
 import {
@@ -51,8 +51,6 @@ describe("LibraryView — browsing", () => {
     expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
     expect(screen.queryByText(/volumes?/i)).not.toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenCalledWith({ sortBy: "recent" });
-
-    const grid = screen.getByRole("region", { name: "Book covers" });
 
     const hero = await screen.findByRole("region", { name: /Continue Reading/i });
     const sortSelect = screen.getByLabelText(/Sort books/i);

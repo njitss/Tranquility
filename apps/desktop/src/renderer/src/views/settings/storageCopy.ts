@@ -118,9 +118,6 @@ export const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<
   "write-failed": "Couldn’t save changes to Google Drive. Your Library is safe on this Mac.",
 };
 
-export const ICON_ACTION_CLASS =
-  "w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary";
-
 export function formatLastSynced(value: string): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",

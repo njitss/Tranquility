@@ -5,6 +5,7 @@ import {
   Icon,
   Modal,
   Network,
+  SectionHeader,
   Switch,
   Text,
 } from "@tranquility/design-system";
@@ -138,24 +139,27 @@ export function McpServerSection({
   return (
     <Card variant="shell" data-testid="mcp-server-section">
       <div data-testid="mcp-server-card" className="flex flex-col gap-gutter-sm">
-        <div className="flex items-center justify-between gap-2 px-1.5 py-1">
-          <div className="inline-flex min-w-0 items-center gap-2">
-            <Icon icon={Network} size="sm" className="shrink-0 text-on-surface-variant" />
-            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-              Built-in MCP server
-            </h2>
-            <InfoTooltip label="About Built-in MCP server">
-              <span>{MCP_SERVER_DESCRIPTION}</span>
-              <span data-testid="mcp-server-guidance">{MCP_TRANSPORT_GUIDANCE}</span>
-            </InfoTooltip>
-          </div>
-          <Switch
-            id="general-mcp-server"
-            data-testid="general-mcp-server"
-            aria-label="Built-in MCP server"
-            checked={settings.general.mcpServerEnabled}
-            onCheckedChange={(checked) =>
-              void onUpdateSettings({ general: { mcpServerEnabled: checked } })
+        <div className="flex items-center gap-2 px-1.5 py-1">
+          <SectionHeader
+            title="Built-in MCP server"
+            icon={Network}
+            className="min-w-0 flex-1"
+            trailing={
+              <div className="flex items-center gap-gutter-sm">
+                <InfoTooltip label="About Built-in MCP server">
+                  <span>{MCP_SERVER_DESCRIPTION}</span>
+                  <span data-testid="mcp-server-guidance">{MCP_TRANSPORT_GUIDANCE}</span>
+                </InfoTooltip>
+                <Switch
+                  id="general-mcp-server"
+                  data-testid="general-mcp-server"
+                  aria-label="Built-in MCP server"
+                  checked={settings.general.mcpServerEnabled}
+                  onCheckedChange={(checked) =>
+                    void onUpdateSettings({ general: { mcpServerEnabled: checked } })
+                  }
+                />
+              </div>
             }
           />
         </div>

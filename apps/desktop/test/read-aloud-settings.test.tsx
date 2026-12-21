@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import {
-  type ActiveSlotStatus,
-  DEFAULT_APP_SETTINGS,
-  type ModelDownloadProgressEvent,
-} from "@tranquility/shared";
+import { type ActiveSlotStatus, type ModelDownloadProgressEvent } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ReadAloudSection } from "../src/renderer/src/views/settings/ReadAloudSection.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 import { createTestProviders } from "./helpers/provider-fixtures.js";
 
 function createSlot(overrides: Partial<ActiveSlotStatus> = {}): ActiveSlotStatus {
@@ -32,7 +29,7 @@ function renderSection(
 
   render(
     <ReadAloudSection
-      settings={structuredClone(DEFAULT_APP_SETTINGS)}
+      settings={createMockProviderSettings()}
       providers={createTestProviders().tts}
       activeSlot={"activeSlot" in options ? (options.activeSlot ?? null) : createSlot()}
       downloadProgress={options.downloadProgress ?? null}
