@@ -42,10 +42,6 @@ export class ReadAloudNowPlayingController {
     }
   }
 
-  isNativeAvailable(): boolean {
-    return this.bridge?.isAvailable?.() ?? false;
-  }
-
   update(input: ReadAloudNowPlayingPresentation | null): void {
     if (this.disposePromise) {
       return;
@@ -79,7 +75,11 @@ export class ReadAloudNowPlayingController {
     if (command === "pause" && this.current.state !== "playing") {
       return;
     }
-    Promise.resolve(this.dispatchCommand("toggle_play_pause")).catch(() => {});
+    try {
+      void Promise.resolve(this.dispatchCommand("toggle_play_pause")).catch(() => {});
+    } catch {
+      // Remote command dispatch failures stay contained; playback state remains authoritative.
+    }
   }
 
   dispose(): Promise<void> {
@@ -108,10 +108,6 @@ export class ReadAloudNowPlayingController {
     };
     this.disposePromise = finish();
     return this.disposePromise;
-  }
-
-  hasNativeBridge(): boolean {
-    return this.bridge !== null;
   }
 
   private normalize(input: ReadAloudNowPlayingPresentation): ReadAloudNowPlayingPresentation {

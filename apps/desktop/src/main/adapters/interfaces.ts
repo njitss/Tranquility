@@ -100,7 +100,6 @@ export interface ReadAloudNowPlayingAdapter {
   start(onRemoteCommand: (command: ReadAloudNowPlayingRemoteCommand) => void): void | Promise<void>;
   update(presentation: ReadAloudNowPlayingPresentation): void;
   clear(): void;
-  isAvailable?(): boolean;
   dispose(): void | Promise<void>;
 }
 
