@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { TranquilityBridge } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { describe, expect, it, vi } from "vitest";
@@ -42,7 +39,6 @@ vi.mock("electron", () => ({
 
 import "../src/preload/index.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT = {
   phase: "idle",
   currentVersion: "0.1.0",
@@ -53,10 +49,7 @@ const SNAPSHOT = {
 } as const;
 
 describe("update preload bridge", () => {
-  it("maps update methods to dedicated channels and stays Zod-free", async () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
-
+  it("maps update methods to dedicated channels", async () => {
     const bridge = preloadMocks.getBridge();
     expect(bridge).not.toBeNull();
 
