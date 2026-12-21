@@ -13,7 +13,7 @@ const DOT_BASE = 0.42;
 const DOT_SPAN = 0.64;
 const HOVER_RADIUS = 110;
 const TIME_STEP = 0.012;
-const EDGE_ALPHA_STEP = 0.05;
+const EDGE_ALPHA_STEP = 0.025;
 const EDGE_WIDTH_STEP = 0.05;
 const DOT_ALPHA_STEP = 0.05;
 const TAU = Math.PI * 2;
@@ -145,7 +145,7 @@ function renderSculptureFrame(
     const boost = Math.max(a.prox, b.prox) * 0.22;
     const combinedAlpha = Math.min(0.68, alpha * (0.34 + feature * EDGE_SCALE) + boost);
     if (combinedAlpha > 0.025) {
-      const bucketAlpha = Math.max(0.05, quantize(combinedAlpha, EDGE_ALPHA_STEP));
+      const bucketAlpha = Math.min(0.68, Math.max(0.025, quantize(combinedAlpha, EDGE_ALPHA_STEP)));
       const rawWidth = feature > 0.45 ? 0.42 + feature * 0.48 : 0.36;
       const bucketWidth = quantize(rawWidth, EDGE_WIDTH_STEP);
       const key = `${bucketWidth.toFixed(2)}:${bucketAlpha.toFixed(2)}`;
@@ -198,9 +198,12 @@ function renderSculptureFrame(
   for (const point of points) {
     const pulse = 0.5 + 0.5 * Math.sin(time * point.speed + point.phase);
     const radius = DOT_BASE + point.w * DOT_SPAN + point.prox * 0.55;
-    const alpha = quantize(
-      Math.min(0.86, 0.2 + point.w * 0.52 + pulse * 0.08 + point.prox * 0.2),
-      DOT_ALPHA_STEP,
+    const alpha = Math.min(
+      0.86,
+      Math.max(
+        0.2,
+        quantize(0.2 + point.w * 0.52 + pulse * 0.08 + point.prox * 0.2, DOT_ALPHA_STEP),
+      ),
     );
     let bucket = dotBuckets.get(alpha);
     if (!bucket) {
