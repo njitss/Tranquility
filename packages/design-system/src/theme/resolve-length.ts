@@ -5,7 +5,36 @@ export interface LengthResolutionContext {
   viewportHeight?: number;
 }
 
-const UNIT_PATTERN = /^([+-]?(?:\d+\.?\d*|\.\d+))(rem|em|vw|vh|px)?$/;
+const LENGTH_UNITS = new Set(["", "rem", "em", "vw", "vh", "px"]);
+
+function parseUnitValue(expression: string): { amount: number; unit: string } | null {
+  const isDigit = (char: string | undefined) => char !== undefined && char >= "0" && char <= "9";
+  let cursor = 0;
+  if (expression[cursor] === "+" || expression[cursor] === "-") {
+    cursor += 1;
+  }
+  let digitCount = 0;
+  while (isDigit(expression[cursor])) {
+    cursor += 1;
+    digitCount += 1;
+  }
+  if (expression[cursor] === ".") {
+    cursor += 1;
+    while (isDigit(expression[cursor])) {
+      cursor += 1;
+      digitCount += 1;
+    }
+  }
+  if (digitCount === 0) {
+    return null;
+  }
+  const amount = Number(expression.slice(0, cursor));
+  const unit = expression.slice(cursor);
+  if (!LENGTH_UNITS.has(unit)) {
+    return null;
+  }
+  return { amount, unit };
+}
 
 function splitFunctionArgs(body: string): string[] {
   const args: string[] = [];
@@ -129,13 +158,12 @@ function resolveExpression(value: string, context: Required<LengthResolutionCont
     throw new Error(`Unsupported length expression: "${value}"`);
   }
 
-  const match = UNIT_PATTERN.exec(expression);
-  if (!match) {
+  const parsed = parseUnitValue(expression);
+  if (!parsed) {
     throw new Error(`Unsupported length value: "${value}"`);
   }
-  const amount = Number(match[1]);
-  const unit = match[2];
-  if (!unit) {
+  const { amount, unit } = parsed;
+  if (unit === "") {
     return amount;
   }
   switch (unit) {
