@@ -30,6 +30,10 @@ import { expect, vi } from "vitest";
 import type { AppController } from "../../src/main/core/app-controller.js";
 import { BookBlobStore } from "../../src/main/core/book-blob-store.js";
 import { createBookBlobPass } from "../../src/main/core/book-blob-sync.js";
+import {
+  type CustomVoiceFallbackState,
+  reconcileSyncedCustomVoices,
+} from "../../src/main/core/custom-voice-reconciliation.js";
 import { CustomVoiceStore } from "../../src/main/core/custom-voice-store.js";
 import { createGoogleDriveSyncTransportFactory } from "../../src/main/core/google-drive-sync-controller.js";
 import {
@@ -89,9 +93,13 @@ export function createFakeTimers(): FakeTimers {
   };
 }
 
-export function createFakeSettingsStore(initial: Partial<AppSettings["storage"]> = {}) {
+export function createFakeSettingsStore(
+  initial: Partial<AppSettings["storage"]> = {},
+  extras: Partial<Omit<AppSettings, "storage">> = {},
+) {
   let settings = AppSettingsSchema.parse({
     ...DEFAULT_APP_SETTINGS,
+    ...extras,
     storage: {
       ...DEFAULT_APP_SETTINGS.storage,
       ...initial,
@@ -105,6 +113,9 @@ export function createFakeSettingsStore(initial: Partial<AppSettings["storage"]>
       updates.push(parsed);
       settings = AppSettingsSchema.parse({
         ...settings,
+        ...(parsed.general ? { general: { ...settings.general, ...parsed.general } } : {}),
+        ...(parsed.stt ? { stt: { ...settings.stt, ...parsed.stt } } : {}),
+        ...(parsed.tts ? { tts: { ...settings.tts, ...parsed.tts } } : {}),
         storage: { ...settings.storage, ...(parsed.storage ?? {}) },
       });
       return structuredClone(settings);
@@ -315,7 +326,12 @@ export class CloudSyncHarness {
   readonly driveClient: FakeGoogleDriveClient | null;
   readonly settings: FakeSettingsStore;
   readonly libraryChanged = vi.fn();
+  readonly workerRefreshes = vi.fn();
   readonly fsCalls: Array<{ method: keyof DisposableProviderFileSystem; paths: string[] }> = [];
+  fallbackRuntimeState: CustomVoiceFallbackState = {
+    workerHealth: null,
+    providers: { stt: [], tts: [] },
+  };
   onLibraryMutated = vi.fn<(event: LibraryChangeEvent) => void>();
   repo!: SqliteLibraryRepository;
   voiceStore!: CustomVoiceStore;
@@ -400,12 +416,18 @@ export class CloudSyncHarness {
       clock: () => new Date(FIXED_NOW),
       timers: timers.timers,
       onLibraryChanged: () => {
-        try {
-          this.voiceStore.reconcileProjections();
-        } catch {
+        void reconcileSyncedCustomVoices({
+          customVoiceStore: this.voiceStore,
+          getCurrentTts: () => this.settings.get().tts,
+          getRuntimeState: () => this.fallbackRuntimeState,
+          updateSettings: (patch) => {
+            this.settings.store.update(patch);
+          },
+        }).catch(() => {
           // Derived voice projections are best-effort during sync change broadcasts.
-        }
+        });
         this.libraryChanged();
+        this.workerRefreshes();
       },
     });
     const onLibraryMutated = vi.fn((event: LibraryChangeEvent) => {
