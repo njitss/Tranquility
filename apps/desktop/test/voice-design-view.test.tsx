@@ -962,12 +962,17 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     await waitFor(() => {
       expect(listCustomVoices).toHaveBeenCalledTimes(1);
     });
-    expect(screen.queryByRole("button", { name: /Synced Voice/i })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Synced Voice Custom Voice" })).toBeNull();
 
     await act(async () => {
       libraryListener?.({ kind: "library" });
     });
-    expect(await screen.findByRole("button", { name: /Synced Voice/i })).toBeInTheDocument();
+    const syncedCard = await screen.findByRole("group", {
+      name: "Synced Voice Custom Voice",
+    });
+    expect(
+      within(syncedCard).getByRole("button", { name: "Export “Synced Voice”" }),
+    ).toBeInTheDocument();
     expect(listCustomVoices).toHaveBeenCalledTimes(2);
   });
 });
