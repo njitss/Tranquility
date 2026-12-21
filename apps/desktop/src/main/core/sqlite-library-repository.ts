@@ -119,6 +119,7 @@ import Database from "better-sqlite3";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { type ParsedEpubDirectory, parseEpubDirectory, parseEpubFile } from "./epub-parser.js";
 import type {
+  LibraryBackupRestoreOptions,
   LibraryBackupRestoreStoragePort,
   LibraryBackupSource,
   LibraryBackupSourceBlob,
@@ -443,12 +444,15 @@ function assertPronunciationEntryScopeCaps(
 
 interface ActiveBlobKey {
   readonly key: string;
-  readonly kind: "epub" | "cover";
+  readonly kind: "epub" | "cover" | "voice";
   readonly sha256: string;
   readonly ext?: string;
 }
 
-function collectActiveBlobKeys(books: readonly SyncRecords["books"][number][]): ActiveBlobKey[] {
+function collectActiveBlobKeys(
+  books: readonly SyncRecords["books"][number][],
+  voices: readonly SyncRecords["voices"][number][] = [],
+): ActiveBlobKey[] {
   const byKey = new Map<string, ActiveBlobKey>();
   for (const book of books) {
     if (book.deletedAt !== null) {
@@ -470,6 +474,15 @@ function collectActiveBlobKeys(books: readonly SyncRecords["books"][number][]): 
       }
     }
   }
+  for (const voice of voices) {
+    if (voice.deletedAt !== null) {
+      continue;
+    }
+    const voiceKey = `voice:${voice.audioSha256}`;
+    if (!byKey.has(voiceKey)) {
+      byKey.set(voiceKey, { key: voiceKey, kind: "voice", sha256: voice.audioSha256 });
+    }
+  }
   return [...byKey.values()];
 }
 
@@ -486,6 +499,7 @@ function findMaxRestoreTimestampMs(records: LibraryBackupRecords, floorMs: numbe
     records.narrationSettings,
     records.pronunciationEntries,
     records.spokenPlaces,
+    records.voices,
   ];
   for (const group of recordGroups) {
     for (const record of group) {
@@ -549,6 +563,7 @@ function buildRestoredSyncRecords(
   local: SyncRecords,
   nextTimestamp: () => string,
   deviceId: string,
+  restoreVoices: boolean,
 ): SyncRecords {
   return {
     books: buildRestoredEntityRecords(archive.books, local.books, nextTimestamp, deviceId),
@@ -601,9 +616,11 @@ function buildRestoredSyncRecords(
       nextTimestamp,
       deviceId,
     ),
-    // Library backup format 5 archives do not carry voices yet; keep local
-    // Custom Voice records unchanged on restore until backup format 6.
-    voices: local.voices,
+    // Backups before format 6 predate voice records; keep local Custom
+    // Voices untouched when restoring one of those older archives.
+    voices: restoreVoices
+      ? buildRestoredEntityRecords(archive.voices, local.voices, nextTimestamp, deviceId)
+      : local.voices,
   };
 }
 
@@ -930,9 +947,23 @@ export class SqliteLibraryRepository
           });
         }
       }
+      for (const voice of records.voices) {
+        if (voice.deletedAt !== null) {
+          continue;
+        }
+        const voicePath = this.blobStore.getVoicePath(voice.audioSha256);
+        if (!blobsByPath.has(voicePath)) {
+          blobsByPath.set(voicePath, {
+            kind: "voice",
+            sha256: voice.audioSha256,
+            path: voicePath,
+          });
+        }
+      }
+      const kindOrder = { epub: 0, cover: 1, voice: 2 } as const;
       const blobs = [...blobsByPath.values()].sort((a, b) => {
         if (a.kind !== b.kind) {
-          return a.kind === "epub" ? -1 : 1;
+          return kindOrder[a.kind] - kindOrder[b.kind];
         }
         return a.sha256.localeCompare(b.sha256) || (a.ext ?? "").localeCompare(b.ext ?? "");
       });
@@ -946,16 +977,26 @@ export class SqliteLibraryRepository
       this.blobStore.putEpubFromFile(blob.path, blob.sha256);
       return;
     }
+    if (blob.kind === "voice") {
+      this.blobStore.putVoiceFromFile(blob.path, blob.sha256);
+      return;
+    }
     if (!blob.ext) {
       throw new Error("Cover restore blob is missing its extension.");
     }
     this.blobStore.putCoverFromFile(blob.path, blob.ext, blob.sha256);
   }
 
-  restoreLibraryBackup(input: LibraryBackupRecords): void {
+  restoreLibraryBackup(
+    input: LibraryBackupRecords,
+    options: LibraryBackupRestoreOptions = {},
+  ): void {
     const isLegacyPalette = !("highlightPalette" in input) || input.highlightPalette === undefined;
+    const restoreVoices =
+      options.formatVersion === undefined ? input.voices !== undefined : options.formatVersion >= 6;
     const parsed = LibraryBackupRecordsSchema.parse({
       ...input,
+      voices: input.voices ?? [],
       highlightPalette: isLegacyPalette
         ? createLegacyHighlightPaletteArchiveRecords()
         : input.highlightPalette,
@@ -966,7 +1007,7 @@ export class SqliteLibraryRepository
     });
     const localRecords = this.exportSyncRecords();
     const previousTimestampMs = this.lastTimestampMs;
-    const oldActiveBlobs = collectActiveBlobKeys(localRecords.books);
+    const oldActiveBlobs = collectActiveBlobKeys(localRecords.books, localRecords.voices);
     this.lastTimestampMs = Math.max(
       this.lastTimestampMs,
       findMaxRestoreTimestampMs(parsed, this.lastTimestampMs),
@@ -978,6 +1019,7 @@ export class SqliteLibraryRepository
         localRecords,
         () => this.nowIso(),
         this.deviceId,
+        restoreVoices,
       );
       this.writeSyncMerge(restoredRecords);
     } catch (error) {
@@ -986,8 +1028,11 @@ export class SqliteLibraryRepository
     }
 
     try {
+      const restoredRecords = this.exportSyncRecords();
       const restoredActiveBlobKeys = new Set(
-        collectActiveBlobKeys(this.exportSyncRecords().books).map((blob) => blob.key),
+        collectActiveBlobKeys(restoredRecords.books, restoredRecords.voices).map(
+          (blob) => blob.key,
+        ),
       );
       for (const blob of oldActiveBlobs) {
         if (restoredActiveBlobKeys.has(blob.key)) {
@@ -2600,12 +2645,13 @@ export class SqliteLibraryRepository
   }
 
   private deleteBookBlobIfUnreferenced(
-    kind: "epub" | "cover",
+    kind: "epub" | "cover" | "voice",
     sha256: string,
     isReferencedByActiveBooks: boolean,
     ext?: string,
   ): void {
-    const isRetained = this.isRetainedByPendingBookRemoval(kind, sha256, ext);
+    const isRetained =
+      kind === "voice" ? false : this.isRetainedByPendingBookRemoval(kind, sha256, ext);
     this.blobStore.deleteIfUnreferenced(kind, sha256, isReferencedByActiveBooks || isRetained, ext);
   }
 

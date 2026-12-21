@@ -15,6 +15,7 @@ import {
 
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
+const SHA_C = "c".repeat(64);
 
 const makeManifest = () => ({
   format: LIBRARY_BACKUP_FORMAT,
@@ -40,6 +41,12 @@ const makeManifest = () => ({
       bytes: 4321,
       ext: "jpg" as const,
     },
+    {
+      kind: "voice" as const,
+      path: `blobs/voices/${SHA_C}.wav`,
+      sha256: SHA_C,
+      bytes: 12345,
+    },
   ],
 });
 
@@ -50,24 +57,14 @@ describe("Library backup shared contracts", () => {
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
     ).toBe(false);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(6);
+    for (const formatVersion of [1, 2, 3, 4, 5, 6]) {
+      expect(
+        LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion }).success,
+      ).toBe(true);
+    }
     expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 1 }).success,
-    ).toBe(true);
-    expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 2 }).success,
-    ).toBe(true);
-    expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 3 }).success,
-    ).toBe(true);
-    expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 4 }).success,
-    ).toBe(true);
-    expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 5 }).success,
-    ).toBe(true);
-    expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 6 }).success,
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 7 }).success,
     ).toBe(false);
     expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
       false,
@@ -130,6 +127,46 @@ describe("Library backup shared contracts", () => {
         ...makeManifest(),
         blobs: [
           {
+            kind: "voice",
+            path: `blobs/voices/${SHA_C}.wav`,
+            sha256: SHA_A,
+            bytes: 1,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "voice",
+            path: `blobs/voices/${SHA_C}.wav`,
+            sha256: SHA_C,
+            bytes: 1,
+            ext: "wav",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "voice",
+            path: `blobs/voices/${SHA_C}.mp3`,
+            sha256: SHA_C,
+            bytes: 1,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
             kind: "epub",
             path: `blobs/epubs/${SHA_A}.epub`,
             sha256: SHA_A,
@@ -155,6 +192,7 @@ describe("Library backup shared contracts", () => {
       notes: [],
       bookmarks: [],
       highlightPalette: [],
+      voices: [],
     });
     expect(parsed).toEqual({
       books: [],
@@ -167,6 +205,7 @@ describe("Library backup shared contracts", () => {
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
+      voices: [],
     });
     expect(
       LibraryBackupRecordsSchema.safeParse({
@@ -200,8 +239,22 @@ describe("Library backup shared contracts", () => {
         bookmarks: [],
         highlightPalette: [],
         pronunciationEntries: [],
+        voices: [],
       }).success,
     ).toBe(true);
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        highlightPalette: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      }).success,
+    ).toBe(false);
   });
 
   it("requires Collection parentId in v3/v4 backup records while v1/v2 records default it to null", () => {
@@ -240,6 +293,7 @@ describe("Library backup shared contracts", () => {
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
+        voices: [],
       }).collections[0]?.parentId,
     ).toBe("col-parent");
   });

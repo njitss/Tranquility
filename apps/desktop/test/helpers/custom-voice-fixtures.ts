@@ -8,6 +8,7 @@ export interface TestWavOptions {
   audioFormat?: number;
   durationSec?: number;
   junkPayloadSize?: number;
+  noise?: boolean;
 }
 
 export function createTestVoiceWav(options: TestWavOptions = {}): Uint8Array {
@@ -61,6 +62,16 @@ export function createTestVoiceWav(options: TestWavOptions = {}): Uint8Array {
 
   writeAscii(offset, "data");
   view.setUint32(offset + 4, dataSize, true);
+  if (options.noise) {
+    // Deterministic pseudo-noise keeps backup archives from compressing like silence.
+    let state = 0x9e3779b9;
+    for (let index = offset + 8; index < totalSize; index += 1) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      bytes[index] = state & 0xff;
+    }
+  }
   return bytes;
 }
 

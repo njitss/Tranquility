@@ -358,7 +358,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
     if (validated.status !== "valid") {
       throw new Error("Expected valid archive");
     }
-    expect(validated.manifest.formatVersion).toBe(5);
+    expect(validated.manifest.formatVersion).toBe(6);
     expect(validated.records.highlightPalette).toEqual(
       [...sourceRecords.highlightPalette].sort((a, b) => (a.id < b.id ? -1 : 1)),
     );

@@ -3,6 +3,7 @@ import { BOOK_COVER_EXTENSIONS } from "./library.js";
 import {
   SyncCoverExtensionSchema,
   SyncSha256Schema,
+  SyncSnapshotRecordsSchema,
   SyncSnapshotRecordsV1Schema,
   SyncSnapshotRecordsV2Schema,
   SyncSnapshotRecordsV3Schema,
@@ -12,7 +13,7 @@ import {
 } from "./sync.js";
 
 export const LIBRARY_BACKUP_FORMAT = "tranquility-library-backup";
-export const LIBRARY_BACKUP_FORMAT_VERSION = 5;
+export const LIBRARY_BACKUP_FORMAT_VERSION = 6;
 export const LIBRARY_BACKUP_MANIFEST_FILE_NAME = "manifest.json";
 export const LIBRARY_BACKUP_RECORDS_FILE_NAME = "records.json";
 
@@ -22,6 +23,7 @@ export const LibraryBackupEpubPathSchema = z.string().regex(/^blobs\/epubs\/[a-f
 export const LibraryBackupCoverPathSchema = z
   .string()
   .regex(new RegExp(`^blobs/covers/[a-f0-9]{64}\\.(?:${BOOK_COVER_EXTENSIONS.join("|")})$`));
+export const LibraryBackupVoicePathSchema = z.string().regex(/^blobs\/voices\/[a-f0-9]{64}\.wav$/);
 
 export const LibraryBackupBlobEntrySchema = z.discriminatedUnion("kind", [
   z
@@ -41,13 +43,28 @@ export const LibraryBackupBlobEntrySchema = z.discriminatedUnion("kind", [
       ext: SyncCoverExtensionSchema,
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal("voice"),
+      path: LibraryBackupVoicePathSchema,
+      sha256: SyncSha256Schema,
+      bytes: NonNegativeByteLengthSchema,
+    })
+    .strict(),
 ]);
 export type LibraryBackupBlobEntry = z.infer<typeof LibraryBackupBlobEntrySchema>;
 
 export const LibraryBackupManifestSchema = z
   .object({
     format: z.literal(LIBRARY_BACKUP_FORMAT),
-    formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+    formatVersion: z.union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(4),
+      z.literal(5),
+      z.literal(6),
+    ]),
     createdAt: SyncTimestampSchema,
     appVersion: z.string().min(1),
     records: z
@@ -66,7 +83,9 @@ export const LibraryBackupManifestSchema = z
       const expectedPath =
         blob.kind === "epub"
           ? `blobs/epubs/${blob.sha256}.epub`
-          : `blobs/covers/${blob.sha256}.${blob.ext}`;
+          : blob.kind === "cover"
+            ? `blobs/covers/${blob.sha256}.${blob.ext}`
+            : `blobs/voices/${blob.sha256}.wav`;
       if (blob.path !== expectedPath) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -86,7 +105,7 @@ export const LibraryBackupManifestSchema = z
   });
 export type LibraryBackupManifest = z.infer<typeof LibraryBackupManifestSchema>;
 
-export const LibraryBackupRecordsSchema = SyncSnapshotRecordsV5Schema;
+export const LibraryBackupRecordsSchema = SyncSnapshotRecordsSchema;
 export type LibraryBackupRecords = z.infer<typeof LibraryBackupRecordsSchema>;
 export const LibraryBackupRecordsV1Schema = SyncSnapshotRecordsV1Schema;
 export type LibraryBackupRecordsV1 = z.infer<typeof LibraryBackupRecordsV1Schema>;

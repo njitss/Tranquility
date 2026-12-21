@@ -271,6 +271,7 @@ describe("library backup restore blobs", () => {
           }),
         ],
       }),
+      { formatVersion: 5 },
     );
 
     const restored = repo.exportSyncRecords();

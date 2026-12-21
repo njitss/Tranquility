@@ -129,6 +129,7 @@ const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
   ...overrides,
 });
 
@@ -605,6 +606,9 @@ describe("Library backup restore service", () => {
       onLibraryChanged: () => {
         throw new Error("broadcast failed");
       },
+      reconcileCustomVoices: () => {
+        throw new Error("projection failed");
+      },
       sync: sync.port,
     });
     const prepared = await service.prepareLibraryRestore();
@@ -632,7 +636,7 @@ describe("Library backup restore service", () => {
           name: "manifest.json",
           data: JSON.stringify({
             format: "tranquility-library-backup",
-            formatVersion: 6,
+            formatVersion: 7,
             createdAt: "2026-12-20T10:00:00.000Z",
             appVersion: "9.0.0",
             records: { path: "records.json", bytes: 1, sha256: "a".repeat(64) },

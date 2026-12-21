@@ -60,16 +60,14 @@ const manifest = (formatVersion: number) => ({
 });
 
 describe("sync format v4 Highlight Palette contracts", () => {
-  it("advances the sync snapshot format to 6 while Library backup remains at 5 until its format bump", () => {
+  it("advances both the sync snapshot and Library backup formats to 6", () => {
     expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(6);
-    // Library backup format 6 ships with Custom Voice backup support; until then
-    // backup archives stay on format 5 without voice records.
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
-    expect(LibraryBackupManifestSchema.parse(manifest(5)).formatVersion).toBe(5);
-    for (const version of [1, 2, 3, 4, 5]) {
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(6);
+    expect(LibraryBackupManifestSchema.parse(manifest(6)).formatVersion).toBe(6);
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       expect(LibraryBackupManifestSchema.safeParse(manifest(version)).success).toBe(true);
     }
-    expect(LibraryBackupManifestSchema.safeParse(manifest(6)).success).toBe(false);
+    expect(LibraryBackupManifestSchema.safeParse(manifest(7)).success).toBe(false);
   });
 
   it("requires records.highlightPalette in v4 and accepts tombstones or zero-active arrays", () => {
@@ -124,7 +122,8 @@ describe("sync format v4 Highlight Palette contracts", () => {
         }),
       }).success,
     ).toBe(true);
-    expect(LibraryBackupRecordsSchema.safeParse(baseRecords()).success).toBe(true);
+    expect(LibraryBackupRecordsSchema.safeParse(baseRecords()).success).toBe(false);
+    expect(LibraryBackupRecordsSchema.safeParse(v6Records()).success).toBe(true);
     expect(
       LibraryBackupRecordsSchema.safeParse({
         books: [],

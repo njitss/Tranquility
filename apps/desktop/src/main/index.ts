@@ -594,6 +594,10 @@ async function bootstrapApplication(): Promise<void> {
     },
     onLibraryChanged: () => {
       broadcastLibraryChanged();
+      void appController.refreshWorker().catch(() => undefined);
+    },
+    reconcileCustomVoices: () => {
+      customVoiceStore.reconcileProjections();
     },
     sync: syncEngine,
   });

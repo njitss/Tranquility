@@ -295,15 +295,41 @@ export class CustomVoiceStore {
         );
       } catch {
         // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+        try {
+          this.removeProjection(stored.voice.id);
+        } catch {
+          // Best-effort cleanup of an unmaterializable projection.
+        }
+      }
+    }
+  }
+
+  private reconcileTombstonedProjections(): void {
+    if (!existsSync(this.voicesDir)) {
+      return;
+    }
+    for (const entry of readdirSync(this.voicesDir).sort()) {
+      if (!CustomVoiceIdSchema.safeParse(entry).success) {
+        continue;
+      }
+      try {
+        const stored = this.repository.getStoredCustomVoice(entry);
+        if (stored && stored.deletedAt !== null) {
+          this.removeProjection(entry);
+        }
+      } catch {
+        // Tombstoned markers use safe IDs; best-effort cleanup keeps the Library usable.
       }
     }
   }
 
   /**
    * Materializes or updates derived worker bundles for active Custom Voices
-   * whose metadata or audio arrived through sync. Missing audio stays pending.
+   * whose metadata or audio arrived through sync or restore, and removes
+   * projections for tombstoned voices. Missing audio stays pending.
    */
   reconcileProjections(): void {
+    this.reconcileTombstonedProjections();
     this.reconcileActiveProjections();
   }
 

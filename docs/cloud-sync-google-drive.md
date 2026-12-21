@@ -87,7 +87,7 @@ appDataFolder/
         <sha256>.wav           # immutable content-addressed Custom Voice reference audio blob
 ```
 
-SQLite databases are never placed in Google Drive. The local `library.db` stays in Tranquility's `userData` directory per ADR 0002; Drive only receives snapshots and immutable blobs. Existing remote snapshots are merged deterministically and a newer snapshot `formatVersion` is refused read-only until Tranquility is updated.
+SQLite databases are never placed in Google Drive. The local `library.db` stays in Tranquility's `userData` directory per ADR 0002; Drive only receives snapshots and immutable blobs. Existing remote snapshots are merged deterministically and a newer snapshot `formatVersion` is refused read-only until Tranquility is updated. Portable Library backups likewise use format 6 with **Custom Voice** records and active reference audio under `blobs/voices/<sha256>.wav`, while older backup versions remain restorable and newer formats are refused with the update Tranquility message.
 
 ## Read-only Remote Books view
 

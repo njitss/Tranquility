@@ -97,9 +97,9 @@ describe("StorageSettings — backup", () => {
         status: "error",
         reason: "pending-blobs",
         message:
-          "Some book files are still downloading. Finish downloading them before backing up.",
+          "Some book or voice files are still downloading. Finish downloading them before backing up.",
       },
-      "Some book files are still downloading. Finish downloading them before backing up.",
+      "Some book or voice files are still downloading. Finish downloading them before backing up.",
     );
     await runErrorCase(
       {

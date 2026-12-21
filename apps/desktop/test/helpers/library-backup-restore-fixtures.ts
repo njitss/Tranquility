@@ -5,6 +5,7 @@ import type {
   LibraryBackupRecords,
   SyncBookRecord,
   SyncCollectionRecord,
+  SyncCustomVoiceRecord,
 } from "@tranquility/shared";
 
 export const sha256 = (bytes: Uint8Array): string =>
@@ -108,6 +109,33 @@ export const makeArchiveCollection = (
   ...overrides,
 });
 
+export const makeArchiveVoice = (
+  id: string,
+  audioSha256: string,
+  overrides: Partial<SyncCustomVoiceRecord> = {},
+): SyncCustomVoiceRecord => ({
+  id,
+  name: `Archive ${id}`,
+  language: "en",
+  source: "designed",
+  description: "Warm narration",
+  refText: "Good evening.",
+  orbPalette: "sage",
+  orbSeed: 4.2,
+  durationSec: 4,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base",
+  audioSha256,
+  updatedAt: "2026-12-18T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: REMOTE_DEVICE,
+  ...overrides,
+});
+
 export const emptyRecords = (
   overrides: Partial<LibraryBackupRecords> = {},
 ): LibraryBackupRecords => ({
@@ -121,5 +149,6 @@ export const emptyRecords = (
   narrationSettings: [],
   pronunciationEntries: [],
   spokenPlaces: [],
+  voices: [],
   ...overrides,
 });

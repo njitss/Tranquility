@@ -1,6 +1,11 @@
 import type { LibraryBackupRecords, SyncRecords } from "@tranquility/shared";
 
-export type LibraryBackupBlobKind = "epub" | "cover";
+export type LibraryBackupBlobKind = "epub" | "cover" | "voice";
+
+export interface LibraryBackupRestoreOptions {
+  /** Archive format version used to preserve voices when restoring older backups. */
+  readonly formatVersion?: number;
+}
 
 export interface LibraryBackupSourceBlob {
   readonly kind: LibraryBackupBlobKind;
@@ -33,5 +38,5 @@ export interface LibraryBackupRestoreStoragePort extends LibraryBackupStoragePor
   /** Copies one verified staged archive blob into the local content-addressed store. */
   stageLibraryRestoreBlob(blob: LibraryBackupStagedBlob): void;
   /** Replaces syncable Library state with the validated archive records in one transaction. */
-  restoreLibraryBackup(records: LibraryBackupRecords): void;
+  restoreLibraryBackup(records: LibraryBackupRecords, options?: LibraryBackupRestoreOptions): void;
 }

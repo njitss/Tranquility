@@ -207,6 +207,7 @@ export const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords =
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
   ...overrides,
 });
 
