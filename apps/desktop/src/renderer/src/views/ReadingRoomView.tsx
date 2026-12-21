@@ -736,6 +736,16 @@ export function ReadingRoomView({
             }
           })
           .catch(() => {});
+        if (typeof window.tranquility?.listCustomVoices === "function") {
+          void window.tranquility
+            .listCustomVoices()
+            .then((voices) => {
+              if (active) {
+                setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
+              }
+            })
+            .catch(() => {});
+        }
         return;
       }
 
@@ -968,7 +978,7 @@ export function ReadingRoomView({
       void bridge
         .listCustomVoices()
         .then((voices) => {
-          if (active && Array.isArray(voices)) {
+          if (active) {
             setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
           }
         })

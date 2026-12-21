@@ -73,6 +73,7 @@ describe("sync storage export merge", () => {
       "notes",
       "pronunciationEntries",
       "spokenPlaces",
+      "voices",
     ]);
 
     expect(exported.books.map((book) => book.id)).toEqual(["book-real"]);

@@ -7,6 +7,7 @@ import {
   GOOGLE_DRIVE_DEVICES_FOLDER_NAME,
   GOOGLE_DRIVE_EPUBS_FOLDER_NAME,
   GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
+  GOOGLE_DRIVE_VOICES_FOLDER_NAME,
   GoogleDriveTransport,
 } from "../src/main/core/google-drive-transport.js";
 import { FakeGoogleDriveClient, sha256Of } from "./helpers/fake-google-drive.js";
@@ -21,6 +22,11 @@ const COVERS_PATH = [
   GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
   GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
   GOOGLE_DRIVE_COVERS_FOLDER_NAME,
+];
+const VOICES_PATH = [
+  GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
+  GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
+  GOOGLE_DRIVE_VOICES_FOLDER_NAME,
 ];
 
 describe("GoogleDriveTransport", () => {
@@ -41,7 +47,7 @@ describe("GoogleDriveTransport", () => {
       ok: true,
       status: "written",
     });
-    expect(client.count("createFolder")).toBe(5);
+    expect(client.count("createFolder")).toBe(6);
     expect(client.filesUnder([GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME])).toHaveLength(2);
 
     client.resetRequests();
@@ -160,6 +166,24 @@ describe("GoogleDriveTransport", () => {
     });
     expect(client.filesUnder(COVERS_PATH)).toHaveLength(1);
 
+    const voiceBytes = new TextEncoder().encode("voice-wav-content");
+    const voiceSha = sha256Of(voiceBytes);
+    const writtenVoice = await transport.putBlob({
+      kind: "voice",
+      sha256: voiceSha,
+      bytes: voiceBytes,
+    });
+    expect(writtenVoice).toMatchObject({
+      ok: true,
+      status: "written",
+      kind: "voice",
+      sha256: voiceSha,
+      ext: "wav",
+      filename: `${voiceSha}.wav`,
+      path: `${GOOGLE_DRIVE_CANONICAL_ROOT}/Tranquility/blobs/voices/${voiceSha}.wav`,
+    });
+    expect(client.filesUnder(VOICES_PATH)).toHaveLength(1);
+
     const epubScan = await transport.scanBlobs("epub");
     expect(epubScan).toMatchObject({
       ok: true,
@@ -171,6 +195,20 @@ describe("GoogleDriveTransport", () => {
       ok: true,
       kind: "cover",
       blobs: [{ kind: "cover", sha256: coverSha, ext: "png", filename: `${coverSha}.png` }],
+    });
+    const voiceScan = await transport.scanBlobs("voice");
+    expect(voiceScan).toMatchObject({
+      ok: true,
+      kind: "voice",
+      blobs: [{ kind: "voice", sha256: voiceSha, ext: "wav", filename: `${voiceSha}.wav` }],
+    });
+    const voiceRead = await transport.readBlob({ kind: "voice", sha256: voiceSha });
+    expect(voiceRead).toMatchObject({
+      ok: true,
+      kind: "voice",
+      ext: "wav",
+      filename: `${voiceSha}.wav`,
+      bytes: voiceBytes,
     });
 
     const read = await transport.readBlob({ kind: "epub", sha256: epubSha });

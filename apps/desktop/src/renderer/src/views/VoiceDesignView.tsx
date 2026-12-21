@@ -125,9 +125,18 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
             }
           })
         : undefined;
+    const unsubLibrary =
+      typeof bridge.onLibraryChanged === "function"
+        ? bridge.onLibraryChanged((event) => {
+            if (event.kind === "library") {
+              void refreshVoices();
+            }
+          })
+        : undefined;
     return () => {
       active = false;
       unsubState?.();
+      unsubLibrary?.();
     };
   }, [bridge, refreshVoices]);
 

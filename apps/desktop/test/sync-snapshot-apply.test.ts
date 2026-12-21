@@ -67,7 +67,7 @@ describe("sync snapshot apply", () => {
         {
           fileName: `${DEVICE_B}.json`,
           content: JSON.stringify({
-            formatVersion: 6,
+            formatVersion: 7,
             writerDeviceId: DEVICE_B,
             records: { books: "newer-layout" },
           }),
@@ -79,7 +79,7 @@ describe("sync snapshot apply", () => {
         },
       },
     );
-    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 6 });
+    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 7 });
     expect(writes).toHaveLength(0);
     expect(committed).toBe(0);
   });

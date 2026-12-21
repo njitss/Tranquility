@@ -11,6 +11,8 @@ import {
   SyncCollectionRecordSchema,
   SyncCollectionRecordV1Schema,
   SyncCollectionRecordV4Schema,
+  type SyncCustomVoiceRecord,
+  SyncCustomVoiceRecordSchema,
   SyncDeviceIdSchema,
   type SyncEntityName,
   type SyncHighlightPaletteRecord,
@@ -34,8 +36,9 @@ import {
   SyncSnapshotRecordsV3Schema,
   SyncSnapshotRecordsV4Schema,
   SyncSnapshotRecordsV5Schema,
-  type SyncSnapshotV5,
-  SyncSnapshotV5Schema,
+  SyncSnapshotRecordsV6Schema,
+  type SyncSnapshotV6,
+  SyncSnapshotV6Schema,
   type SyncSpokenPlaceRecord,
   SyncSpokenPlaceRecordSchema,
   SyncTimestampSchema,
@@ -141,6 +144,29 @@ function createSnapshotV4PlusEnvelopeSchema<const Version extends 4 | 5>(version
 
 const SyncSnapshotV4EnvelopeSchema = createSnapshotV4PlusEnvelopeSchema(4);
 const SyncSnapshotV5EnvelopeSchema = createSnapshotV4PlusEnvelopeSchema(5);
+const SyncSnapshotV6EnvelopeSchema = z
+  .object({
+    formatVersion: z.literal(6),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: z
+      .object({
+        books: z.array(z.unknown()),
+        collections: z.array(z.unknown()),
+        bookCollections: z.array(z.unknown()),
+        highlights: z.array(z.unknown()),
+        notes: z.array(z.unknown()),
+        bookmarks: z.array(z.unknown()),
+        highlightPalette: z.array(z.unknown()),
+        narrationSettings: z.array(z.unknown()).optional(),
+        pronunciationEntries: z.array(z.unknown()).optional(),
+        spokenPlaces: z.array(z.unknown()).optional(),
+        voices: z.array(z.unknown()),
+      })
+      .strict(),
+  })
+  .strict();
 
 export interface SyncSnapshotWriteInput {
   readonly writerDeviceId: string;
@@ -250,9 +276,9 @@ function sortRecordsById<T extends { readonly id: string }>(records: readonly T[
   return [...records].sort((a, b) => compareCodePoints(a.id, b.id));
 }
 
-export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV5 {
+export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV6 {
   const records = input.records;
-  const parsed = SyncSnapshotV5Schema.parse({
+  const parsed = SyncSnapshotV6Schema.parse({
     formatVersion: SYNC_SNAPSHOT_FORMAT_VERSION,
     writerDeviceId: input.writerDeviceId,
     appVersion: input.appVersion,
@@ -268,6 +294,7 @@ export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV
       narrationSettings: "narrationSettings" in records ? records.narrationSettings : [],
       pronunciationEntries: "pronunciationEntries" in records ? records.pronunciationEntries : [],
       spokenPlaces: "spokenPlaces" in records ? records.spokenPlaces : [],
+      voices: "voices" in records ? records.voices : [],
     },
   });
   return {
@@ -286,6 +313,7 @@ export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV
       narrationSettings: sortRecordsById(parsed.records.narrationSettings),
       pronunciationEntries: sortRecordsById(parsed.records.pronunciationEntries),
       spokenPlaces: sortRecordsById(parsed.records.spokenPlaces),
+      voices: sortRecordsById(parsed.records.voices),
     },
   };
 }
@@ -398,7 +426,8 @@ export function parseSyncSnapshotText(
     formatVersion !== 2 &&
     formatVersion !== 3 &&
     formatVersion !== 4 &&
-    formatVersion !== 5
+    formatVersion !== 5 &&
+    formatVersion !== 6
   ) {
     return { status: "invalid", reason: "invalid-format-version" };
   }
@@ -551,7 +580,11 @@ export function parseSyncSnapshotText(
   }
 
   const envelopeSchema =
-    formatVersion === 4 ? SyncSnapshotV4EnvelopeSchema : SyncSnapshotV5EnvelopeSchema;
+    formatVersion === 4
+      ? SyncSnapshotV4EnvelopeSchema
+      : formatVersion === 5
+        ? SyncSnapshotV5EnvelopeSchema
+        : SyncSnapshotV6EnvelopeSchema;
   const envelopeResult = envelopeSchema.safeParse(raw);
   if (!envelopeResult.success) {
     return { status: "invalid", reason: "invalid-schema" };
@@ -565,11 +598,14 @@ export function parseSyncSnapshotText(
   }
   const collectionSchema: RecordSchema<SyncCollectionRecord> =
     formatVersion === 4 ? SyncCollectionRecordV4Schema : SyncCollectionRecordSchema;
+  const rawVoices =
+    formatVersion === 6 && "voices" in envelope.records ? envelope.records.voices : undefined;
   const parsedRecords = parseV2PlusSnapshotRecords(
     envelope.records,
     collectionSchema,
     limits,
     envelope.records.highlightPalette,
+    rawVoices,
   );
   if (parsedRecords.status === "invalid") {
     return parsedRecords;
@@ -592,14 +628,32 @@ export function parseSyncSnapshotText(
       skippedRecordsByEntity: parsedRecords.skippedRecordsByEntity,
     };
   }
-  const recordsResult = SyncSnapshotRecordsV5Schema.safeParse(parsedRecords.records);
+  if (formatVersion === 5) {
+    const recordsResult = SyncSnapshotRecordsV5Schema.safeParse(parsedRecords.records);
+    if (!recordsResult.success) {
+      return { status: "invalid", reason: "record-cap" };
+    }
+    return {
+      status: "valid",
+      snapshot: {
+        formatVersion: 5,
+        writerDeviceId: envelope.writerDeviceId,
+        appVersion: envelope.appVersion,
+        exportedAt: envelope.exportedAt,
+        records: recordsResult.data,
+      },
+      skippedRecordCount: parsedRecords.skippedRecordCount,
+      skippedRecordsByEntity: parsedRecords.skippedRecordsByEntity,
+    };
+  }
+  const recordsResult = SyncSnapshotRecordsV6Schema.safeParse(parsedRecords.records);
   if (!recordsResult.success) {
     return { status: "invalid", reason: "record-cap" };
   }
   return {
     status: "valid",
     snapshot: {
-      formatVersion: 5,
+      formatVersion: 6,
       writerDeviceId: envelope.writerDeviceId,
       appVersion: envelope.appVersion,
       exportedAt: envelope.exportedAt,
@@ -621,16 +675,19 @@ function parseV2PlusSnapshotRecords(
     readonly narrationSettings?: readonly unknown[];
     readonly pronunciationEntries?: readonly unknown[];
     readonly spokenPlaces?: readonly unknown[];
+    readonly voices?: readonly unknown[];
   },
   collectionSchema: RecordSchema<SyncCollectionRecord>,
   limits: SyncSnapshotLimits,
   rawHighlightPalette?: readonly unknown[],
+  rawVoices?: readonly unknown[],
 ):
   | { readonly status: "invalid"; readonly reason: "record-cap" }
   | {
       readonly status: "valid";
       readonly records: SyncSnapshotRecordsV3 & {
         readonly highlightPalette?: SyncHighlightPaletteRecord[];
+        readonly voices?: SyncCustomVoiceRecord[];
       };
       readonly skippedRecordCount: number;
       readonly skippedRecordsByEntity: Partial<Record<SyncEntityName, number>>;
@@ -651,6 +708,7 @@ function parseV2PlusSnapshotRecords(
         { entity: "narrationSettings", count: rawNarrationSettings.length },
         { entity: "pronunciationEntries", count: rawPronunciationEntries.length },
         { entity: "spokenPlaces", count: rawSpokenPlaces.length },
+        ...(rawVoices === undefined ? [] : [{ entity: "voices", count: rawVoices.length }]),
       ],
       limits,
     )
@@ -695,6 +753,10 @@ function parseV2PlusSnapshotRecords(
     rawSpokenPlaces,
     SyncSpokenPlaceRecordSchema,
   );
+  const voices =
+    rawVoices === undefined
+      ? null
+      : parseEntityRecords<SyncCustomVoiceRecord>(rawVoices, SyncCustomVoiceRecordSchema);
   const { skippedRecordCount, skippedRecordsByEntity } = collectSkippedByEntity([
     ["books", books.skipped],
     ["collections", collections.skipped],
@@ -706,6 +768,7 @@ function parseV2PlusSnapshotRecords(
     ["narrationSettings", narrationSettings.skipped],
     ["pronunciationEntries", pronunciationEntries.skipped],
     ["spokenPlaces", spokenPlaces.skipped],
+    ...(voices ? ([["voices", voices.skipped]] as const) : []),
   ]);
   return {
     status: "valid",
@@ -720,6 +783,7 @@ function parseV2PlusSnapshotRecords(
       narrationSettings: narrationSettings.records,
       pronunciationEntries: pronunciationEntries.records,
       spokenPlaces: spokenPlaces.records,
+      ...(voices ? { voices: voices.records } : {}),
     },
     skippedRecordCount,
     skippedRecordsByEntity,

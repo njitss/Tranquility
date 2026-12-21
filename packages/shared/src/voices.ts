@@ -45,7 +45,10 @@ export const CustomVoiceIdSchema = z
     "Invalid custom voice ID",
   );
 
-const OptionalNormalizedTextSchema = z.preprocess((value) => {
+export const CustomVoiceNameSchema = z.string().trim().min(1);
+export const CustomVoiceLanguageSchema = z.string().trim().min(1);
+
+export const OptionalNormalizedTextSchema = z.preprocess((value) => {
   if (value === null || value === undefined) {
     return undefined;
   }
@@ -88,8 +91,8 @@ export const WavBytesSchema = z
 
 const CustomVoiceWireSchema = z.object({
   id: CustomVoiceIdSchema,
-  name: z.string().trim().min(1),
-  language: z.string().trim().min(1),
+  name: CustomVoiceNameSchema,
+  language: CustomVoiceLanguageSchema,
   source: CustomVoiceSourceSchema,
   description: OptionalNormalizedTextSchema,
   refText: OptionalNormalizedTextSchema,
@@ -111,8 +114,8 @@ export type CustomVoice = z.infer<typeof CustomVoiceSchema>;
 
 export const CreateCustomVoiceRequestSchema = z
   .object({
-    name: z.string().trim().min(1),
-    language: z.string().trim().min(1),
+    name: CustomVoiceNameSchema,
+    language: CustomVoiceLanguageSchema,
     source: CustomVoiceSourceSchema,
     description: OptionalNormalizedTextSchema,
     refText: OptionalNormalizedTextSchema,
@@ -124,8 +127,8 @@ export type CreateCustomVoiceRequest = z.infer<typeof CreateCustomVoiceRequestSc
 
 export const UpdateCustomVoiceRequestSchema = z.object({
   id: CustomVoiceIdSchema,
-  name: z.string().trim().min(1).optional(),
-  language: z.string().trim().min(1).optional(),
+  name: CustomVoiceNameSchema.optional(),
+  language: CustomVoiceLanguageSchema.optional(),
   description: NullablePatchTextSchema,
   refText: NullablePatchTextSchema,
   orbPalette: OrbPaletteSchema.optional(),

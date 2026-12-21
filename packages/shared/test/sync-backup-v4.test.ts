@@ -11,6 +11,7 @@ import {
   SYNC_SNAPSHOT_FORMAT_VERSION,
   SyncHighlightPaletteRecordSchema,
   SyncSnapshotRecordsSchema,
+  SyncSnapshotRecordsV5Schema,
   SyncSnapshotSchema,
 } from "../src/index.js";
 
@@ -42,6 +43,9 @@ const baseRecords = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const v6Records = (overrides: Record<string, unknown> = {}) =>
+  baseRecords({ voices: [], ...overrides });
+
 const manifest = (formatVersion: number) => ({
   format: LIBRARY_BACKUP_FORMAT,
   formatVersion,
@@ -56,8 +60,10 @@ const manifest = (formatVersion: number) => ({
 });
 
 describe("sync format v4 Highlight Palette contracts", () => {
-  it("bumps snapshot and backup versions together to the current version", () => {
-    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(LIBRARY_BACKUP_FORMAT_VERSION);
+  it("advances the sync snapshot format to 6 while Library backup remains at 5 until its format bump", () => {
+    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(6);
+    // Library backup format 6 ships with Custom Voice backup support; until then
+    // backup archives stay on format 5 without voice records.
     expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
     expect(LibraryBackupManifestSchema.parse(manifest(5)).formatVersion).toBe(5);
     for (const version of [1, 2, 3, 4, 5]) {
@@ -86,7 +92,9 @@ describe("sync format v4 Highlight Palette contracts", () => {
       }),
     };
     expect(SyncSnapshotSchema.parse(v4)).toEqual(v4);
-    expect(SyncSnapshotRecordsSchema.parse(v4.records).highlightPalette).toHaveLength(2);
+    expect(SyncSnapshotRecordsV5Schema.parse(v4.records).highlightPalette).toHaveLength(2);
+    expect(SyncSnapshotRecordsSchema.safeParse(v4.records).success).toBe(false);
+    expect(SyncSnapshotRecordsSchema.safeParse(v6Records()).success).toBe(true);
     expect(
       SyncSnapshotSchema.safeParse({
         ...v4,
@@ -137,11 +145,11 @@ describe("sync format v4 Highlight Palette contracts", () => {
       paletteRecord({ id: `hlc-${String(index).padStart(4, "0")}-duplicate` }),
     );
     expect(
-      SyncSnapshotRecordsSchema.safeParse(baseRecords({ highlightPalette: maxed })).success,
+      SyncSnapshotRecordsSchema.safeParse(v6Records({ highlightPalette: maxed })).success,
     ).toBe(true);
     expect(
       SyncSnapshotRecordsSchema.safeParse(
-        baseRecords({
+        v6Records({
           highlightPalette: [...maxed, paletteRecord({ id: "hlc-over-cap" })],
         }),
       ).success,

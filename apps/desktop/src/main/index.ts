@@ -336,6 +336,15 @@ async function bootstrapApplication(): Promise<void> {
       }
     }
   };
+  const handleSyncLibraryChanged = (): void => {
+    try {
+      customVoiceStore.reconcileProjections();
+    } catch {
+      // Projection materialization is derived state; sync must keep the merged Library data.
+    }
+    broadcastLibraryChanged();
+    void appController.refreshWorker().catch(() => undefined);
+  };
   const createSyncTransport = createProviderSyncTransportFactory({
     userDataDir: runtime.userDataDir,
     appBundlePath: app.getAppPath(),
@@ -364,7 +373,7 @@ async function bootstrapApplication(): Promise<void> {
     createTransport: createSyncTransport,
     createGoogleDriveTransport: googleDriveService.createTransport,
     runBlobPass: createBookBlobPass(blobStore),
-    onLibraryChanged: broadcastLibraryChanged,
+    onLibraryChanged: handleSyncLibraryChanged,
   });
   syncEngineRef.current = syncEngine;
   cleanup.add("google-drive-connect", () => googleDriveService.cancelConnect());

@@ -7,9 +7,12 @@ import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { installTestBridge } from "./helpers/bridge-factory.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
+import { createTestDesktopState } from "./helpers/bridge-factory.js";
 import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
+import { createTestProviders } from "./helpers/provider-fixtures.js";
 import { controllerMocks } from "./helpers/read-aloud-controller-mock.js";
 import { createBridgeMock, makeEpubRepository } from "./helpers/reading-room-narration-fixtures.js";
+import { createTestCustomVoice } from "./helpers/voice-design-fixtures.js";
 
 vi.mock("../src/renderer/src/views/reading-room/read-aloud-controller.js", async () => {
   const { MockReadingRoomReadAloudController } = await import(
@@ -375,5 +378,70 @@ describe("Reading Room Narration popover and overrides", () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(within(dialog).getByLabelText("Voice")).toHaveValue("alba-en"));
+  });
+
+  it("refreshes Custom Voice availability on library change broadcasts", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const providers = createTestProviders();
+    const mockProvider = providers.tts.find((provider) => provider.id === "mock-tts");
+    if (!mockProvider) {
+      throw new Error("Expected mock TTS provider fixture");
+    }
+    const syncedVoiceDescriptor = {
+      id: "voice-synced",
+      name: "Synced Voice",
+      language: "en",
+      gender: "neutral" as const,
+    };
+    mockProvider.voices.push(syncedVoiceDescriptor);
+    for (const model of mockProvider.models) {
+      if (model.voices.length > 0) {
+        model.voices.push(syncedVoiceDescriptor);
+      }
+    }
+    const desktopState = createTestDesktopState({ providers });
+    let libraryListener: ((event: { kind: string; bookId?: string }) => void) | null = null;
+    const listCustomVoices = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([createTestCustomVoice({ id: "voice-synced", name: "Synced Voice" })])
+      .mockResolvedValueOnce([]);
+    const { bridge } = createBridgeMock({
+      getState: vi.fn(async () => structuredClone(desktopState)),
+      listCustomVoices,
+      onLibraryChanged: vi.fn((listener) => {
+        libraryListener = listener;
+        return () => {};
+      }),
+    });
+    installTestBridge(bridge);
+
+    render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+    await screen.findByTestId("mock-foliate-reader");
+    await waitFor(() => expect(listCustomVoices).toHaveBeenCalledTimes(1));
+    const fab = await screen.findByTestId("read-aloud-fab");
+    fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Narration" });
+    let voiceSelect = within(dialog).getByLabelText("Voice");
+    expect(within(voiceSelect).queryByRole("group", { name: "Custom Voices" })).toBeNull();
+
+    await act(async () => {
+      libraryListener?.({ kind: "library" });
+    });
+    await waitFor(() => {
+      voiceSelect = within(dialog).getByLabelText("Voice");
+      const customGroup = within(voiceSelect).getByRole("group", { name: "Custom Voices" });
+      expect(within(customGroup).getByRole("option", { name: "Synced Voice" })).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      libraryListener?.({ kind: "library" });
+    });
+    await waitFor(() => {
+      voiceSelect = within(dialog).getByLabelText("Voice");
+      expect(within(voiceSelect).queryByRole("group", { name: "Custom Voices" })).toBeNull();
+      expect(within(voiceSelect).getByRole("option", { name: "Synced Voice" })).toBeInTheDocument();
+    });
+    expect(listCustomVoices).toHaveBeenCalledTimes(3);
   });
 });

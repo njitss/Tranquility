@@ -20,6 +20,7 @@ import {
   type SnapshotScanResult,
   type SnapshotWriteResult,
   TRANQUILITY_DIRECTORY_NAME,
+  VOICE_BLOBS_DIRECTORY_NAME,
   descriptorForBlob,
   parseBlobFilename,
   parseSnapshotFilename,
@@ -46,10 +47,12 @@ export const GOOGLE_DRIVE_DEVICES_FOLDER_NAME = DEVICES_DIRECTORY_NAME;
 export const GOOGLE_DRIVE_BLOBS_FOLDER_NAME = BLOBS_DIRECTORY_NAME;
 export const GOOGLE_DRIVE_EPUBS_FOLDER_NAME = EPUB_BLOBS_DIRECTORY_NAME;
 export const GOOGLE_DRIVE_COVERS_FOLDER_NAME = COVER_BLOBS_DIRECTORY_NAME;
+export const GOOGLE_DRIVE_VOICES_FOLDER_NAME = VOICE_BLOBS_DIRECTORY_NAME;
 
 const SNAPSHOT_MIME_TYPE = "application/json";
 const EPUB_MIME_TYPE = "application/epub+zip";
 const COVER_MIME_TYPE = "application/octet-stream";
+const VOICE_MIME_TYPE = "audio/wav";
 
 interface GoogleDriveLayout {
   tranquilityId: string | null;
@@ -57,6 +60,7 @@ interface GoogleDriveLayout {
   blobsId: string | null;
   epubsId: string | null;
   coversId: string | null;
+  voicesId: string | null;
 }
 
 export interface GoogleDriveTransportOptions {
@@ -177,11 +181,31 @@ function descriptorForRequest(request: PutBlobRequest | ReadBlobRequest): BlobDe
   if (request.kind === "epub") {
     return descriptorForBlob("epub", request.sha256);
   }
+  if (request.kind === "voice") {
+    return descriptorForBlob("voice", request.sha256);
+  }
   return descriptorForBlob("cover", request.sha256, request.ext);
 }
 
 function mimeTypeForBlob(kind: BlobKind): string {
-  return kind === "epub" ? EPUB_MIME_TYPE : COVER_MIME_TYPE;
+  if (kind === "epub") {
+    return EPUB_MIME_TYPE;
+  }
+  return kind === "voice" ? VOICE_MIME_TYPE : COVER_MIME_TYPE;
+}
+
+function folderNameForBlob(kind: BlobKind): string {
+  if (kind === "epub") {
+    return GOOGLE_DRIVE_EPUBS_FOLDER_NAME;
+  }
+  return kind === "voice" ? GOOGLE_DRIVE_VOICES_FOLDER_NAME : GOOGLE_DRIVE_COVERS_FOLDER_NAME;
+}
+
+function folderIdForBlob(layout: GoogleDriveLayout, kind: BlobKind): string | null {
+  if (kind === "epub") {
+    return layout.epubsId;
+  }
+  return kind === "voice" ? layout.voicesId : layout.coversId;
 }
 
 /**
@@ -231,6 +255,11 @@ export class GoogleDriveTransport implements SyncTransport {
           GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
           GOOGLE_DRIVE_COVERS_FOLDER_NAME,
         ),
+        voicesPath: devicePath(
+          GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
+          GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
+          GOOGLE_DRIVE_VOICES_FOLDER_NAME,
+        ),
       };
     } catch (error) {
       return validationFailureForError(error);
@@ -259,7 +288,12 @@ export class GoogleDriveTransport implements SyncTransport {
       GOOGLE_DRIVE_COVERS_FOLDER_NAME,
       createMissing,
     );
-    return { tranquilityId, devicesId, blobsId, epubsId, coversId };
+    const voicesId = await this.ensureFolder(
+      blobsId,
+      GOOGLE_DRIVE_VOICES_FOLDER_NAME,
+      createMissing,
+    );
+    return { tranquilityId, devicesId, blobsId, epubsId, coversId, voicesId };
   }
 
   private async ensureLayoutForWrite(): Promise<GoogleDriveLayout> {
@@ -270,7 +304,8 @@ export class GoogleDriveTransport implements SyncTransport {
       current.devicesId !== null &&
       current.blobsId !== null &&
       current.epubsId !== null &&
-      current.coversId !== null
+      current.coversId !== null &&
+      current.voicesId !== null
     ) {
       return current;
     }
@@ -369,9 +404,8 @@ export class GoogleDriveTransport implements SyncTransport {
     if (!layout) {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
-    const folderId = kind === "epub" ? layout.epubsId : layout.coversId;
-    const folderName =
-      kind === "epub" ? GOOGLE_DRIVE_EPUBS_FOLDER_NAME : GOOGLE_DRIVE_COVERS_FOLDER_NAME;
+    const folderId = folderIdForBlob(layout, kind);
+    const folderName = folderNameForBlob(kind);
     if (folderId === null) {
       return { ok: true, kind, blobs: [], ignored: [] };
     }
@@ -526,8 +560,7 @@ export class GoogleDriveTransport implements SyncTransport {
     if (!this.layout) {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
-    const folderName =
-      descriptor.kind === "epub" ? GOOGLE_DRIVE_EPUBS_FOLDER_NAME : GOOGLE_DRIVE_COVERS_FOLDER_NAME;
+    const folderName = folderNameForBlob(descriptor.kind);
     const path = devicePath(
       GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
       GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
@@ -536,7 +569,7 @@ export class GoogleDriveTransport implements SyncTransport {
     );
     try {
       const writeLayout = await this.ensureLayoutForWrite();
-      const folderId = descriptor.kind === "epub" ? writeLayout.epubsId : writeLayout.coversId;
+      const folderId = folderIdForBlob(writeLayout, descriptor.kind);
       if (folderId === null) {
         throw new GoogleDriveApiError(
           "invalid",
@@ -593,9 +626,8 @@ export class GoogleDriveTransport implements SyncTransport {
     if (!layout) {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
-    const folderId = descriptor.kind === "epub" ? layout.epubsId : layout.coversId;
-    const folderName =
-      descriptor.kind === "epub" ? GOOGLE_DRIVE_EPUBS_FOLDER_NAME : GOOGLE_DRIVE_COVERS_FOLDER_NAME;
+    const folderId = folderIdForBlob(layout, descriptor.kind);
+    const folderName = folderNameForBlob(descriptor.kind);
     const path = devicePath(
       GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
       GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
