@@ -6,13 +6,76 @@ Custom `tranquility/*` rules run at `error` under `oxlint --max-warnings 0`. Eve
 
 | Rule | Reason | Scope | Description |
 | --- | --- | --- | --- |
+| [`tranquility/focus-visible`](#tranquilityfocus-visible) | consistency | desktop-renderer, design-system | Use focus-visible: instead of focus: for visual ring and outline utilities in production renderer and design-system class strings, while allowing focus:outline-none and focus:ring-0 resets. |
+| [`tranquility/no-clickable-div`](#tranquilityno-clickable-div) | bug | desktop-renderer, design-system | Forbid click and pointer handlers on non-interactive div, span, and li elements without an interactive ARIA role; a pure stopPropagation guard is allowed. |
+| [`tranquility/no-dynamic-tailwind-class`](#tranquilityno-dynamic-tailwind-class) | bug | desktop-renderer, design-system | Require complete statically visible Tailwind class strings in JSX className/class attributes inside production renderer and design-system code. |
 | [`tranquility/no-electron-outside-desktop-shell`](#tranquilityno-electron-outside-desktop-shell) | architecture | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Allow `electron` imports only in the desktop main entry/bootstrap/IPC registration/window modules and the preload bridge; forbid them everywhere else in production source. |
 | [`tranquility/no-node-builtins-in-sandboxed-code`](#tranquilityno-node-builtins-in-sandboxed-code) | architecture | desktop-renderer, desktop-preload, shared | Forbid Node built-in module imports in production desktop renderer, preload, and shared package source files. |
+| [`tranquility/no-transition-all`](#tranquilityno-transition-all) | consistency | desktop-renderer, design-system | Forbid the `transition-all` utility in production renderer and design-system class strings. |
 | [`tranquility/no-type-escapes`](#tranquilityno-type-escapes) | safety | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Forbid `as any`, `as unknown`, `as never`, explicit `any` type annotations, and `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` directives in production source; allow `as const`, ordinary `as SomeType`, and non-null `!` assertions. Test files are exempt. |
 | [`tranquility/no-zod-in-ipc-preload`](#tranquilityno-zod-in-ipc-preload) | architecture | desktop-preload, shared | Forbid `zod` imports in the shared IPC channel definitions and preload bridge production source. |
+| [`tranquility/prefer-dvh`](#tranquilityprefer-dvh) | bug | desktop-renderer, design-system | Use dynamic viewport height utilities and 100dvh instead of h-screen/min-h-screen/max-h-screen or 100vh in production renderer and design-system code. |
+| [`tranquility/required-dialog-title`](#tranquilityrequired-dialog-title) | bug | desktop-renderer, design-system | Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component to expose a non-empty accessible title via aria-label or aria-labelledby. |
 | [`tranquility/rule-via-factory`](#tranquilityrule-via-factory) | consistency | oxlint-rule | Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules. |
 | [`tranquility/test-determinism`](#tranquilitytest-determinism) | bug | test | Forbid fixed sleeps (promise-wrapped setTimeout delays and Playwright waitForTimeout) in test files, and forbid wall-clock reads (Date.now() and argument-less new Date()) unless the file configures fake timers or fixed system time. |
 | [`tranquility/typed-suppression`](#tranquilitytyped-suppression) | consistency | all non-generated files | Require every lint-disable comment to name a specific rule and include `-- <reason>`; reject bare disables and production @ts-ignore/@ts-expect-error/@ts-nocheck directives. |
+
+### tranquility/focus-visible
+
+Use focus-visible: instead of focus: for visual ring and outline utilities in production renderer and design-system class strings, while allowing focus:outline-none and focus:ring-0 resets.
+
+- Reason: consistency
+- Why: Styling ring or outline utilities on raw focus triggers sticky focus rings after mouse clicks. focus-visible shows the indicator for keyboard users without firing on pointer interaction; explicit focus resets stay allowed.
+- Scope: desktop-renderer, design-system
+- Cases: 7 (1 bypass checks)
+
+Messages:
+
+- `focusVisible`: Use focus-visible: instead of focus: for visual ring/outline utility "{{token}}", so focus rings do not stick after pointer clicks. Keep focus:outline-none and focus:ring-0 resets. Good example: export const controlClass = "focus-visible:outline-2 focus-visible:outline-primary focus:outline-none focus:ring-0";
+
+Good example:
+
+```ts
+export const controlClass = "focus-visible:outline-2 focus-visible:outline-primary focus:outline-none focus:ring-0";
+```
+
+### tranquility/no-clickable-div
+
+Forbid click and pointer handlers on non-interactive div, span, and li elements without an interactive ARIA role; a pure stopPropagation guard is allowed.
+
+- Reason: bug
+- Why: Click and pointer handlers on plain div, span, or li elements are not keyboard-operable and are not announced as controls. Use a semantic button, link, or interactive component (or an appropriate interactive role with keyboard handling) instead.
+- Scope: desktop-renderer, design-system
+- Cases: 10 (1 bypass checks)
+
+Messages:
+
+- `clickableDiv`: <{{element}}> has {{handlers}} but is not an interactive element. Use a semantic <button>, <a>, or another interactive component; only a pure stopPropagation guard is allowed on a non-interactive element. Good example: export const button = <button type="button" onClick={() => {}}>Save</button>;
+
+Good example:
+
+```ts
+export const button = <button type="button" onClick={() => {}}>Save</button>;
+```
+
+### tranquility/no-dynamic-tailwind-class
+
+Require complete statically visible Tailwind class strings in JSX className/class attributes inside production renderer and design-system code.
+
+- Reason: bug
+- Why: Tailwind scans complete, statically visible class strings. Building class names with template interpolation or concatenation can produce classes Tailwind never compiles, leaving elements silently unstyled. Pass complete static class strings instead.
+- Scope: desktop-renderer, design-system
+- Cases: 10 (1 bypass checks)
+
+Messages:
+
+- `dynamicClass`: Tailwind class names must be complete and statically visible; do not build them with template interpolation or string concatenation. Use full class strings in a conditional/cn mapping instead. Good example: export const card = <div className={cn("rounded-card", active && "bg-primary")} />;
+
+Good example:
+
+```ts
+export const card = <div className={cn("rounded-card", active && "bg-primary")} />;
+```
 
 ### tranquility/no-electron-outside-desktop-shell
 
@@ -54,6 +117,25 @@ Good example:
 ```ts
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 export const channels = IPC_CHANNELS;
+```
+
+### tranquility/no-transition-all
+
+Forbid the `transition-all` utility in production renderer and design-system class strings.
+
+- Reason: consistency
+- Why: transition-all animates every changing property, including layout properties, which causes jank and motion nobody intended. Name the properties that actually change, such as transition-colors, transition-opacity, or transition-transform.
+- Scope: desktop-renderer, design-system
+- Cases: 6 (1 bypass checks)
+
+Messages:
+
+- `transitionAll`: Avoid "{{token}}" because it animates every property. Use transition-colors, transition-opacity, transition-transform, or another named transition utility instead. Good example: export const buttonClass = "transition-transform duration-state-change ease-state-change";
+
+Good example:
+
+```ts
+export const buttonClass = "transition-transform duration-state-change ease-state-change";
 ```
 
 ### tranquility/no-type-escapes
@@ -124,6 +206,48 @@ import { contextBridge } from "electron";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 void contextBridge;
 export const channels = IPC_CHANNELS;
+```
+
+### tranquility/prefer-dvh
+
+Use dynamic viewport height utilities and 100dvh instead of h-screen/min-h-screen/max-h-screen or 100vh in production renderer and design-system code.
+
+- Reason: bug
+- Why: 100vh and screen-height utilities ignore browser or window chrome on dynamic viewports, so content can be clipped or pushed behind toolbars. Dynamic viewport units (dvh) track the real visible area.
+- Scope: desktop-renderer, design-system
+- Cases: 9 (1 bypass checks)
+
+Messages:
+
+- `screenUtility`: Avoid "{{token}}" because it uses the full screen viewport. Use the matching dvh utility (h-dvh, min-h-dvh, or max-h-dvh) instead. Good example: export const shellClass = "relative h-dvh overflow-hidden bg-background";
+export const style = { maxHeight: "calc(100dvh - 2rem)" };
+- `rawVh`: Avoid 100vh here; use 100dvh so the layout follows the dynamic viewport height. Good example: export const shellClass = "relative h-dvh overflow-hidden bg-background";
+export const style = { maxHeight: "calc(100dvh - 2rem)" };
+
+Good example:
+
+```ts
+export const shellClass = "relative h-dvh overflow-hidden bg-background";
+export const style = { maxHeight: "calc(100dvh - 2rem)" };
+```
+
+### tranquility/required-dialog-title
+
+Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component to expose a non-empty accessible title via aria-label or aria-labelledby.
+
+- Reason: bug
+- Why: A dialog without an accessible title is announced as an unnamed dialog by screen readers and fails the ARIA dialog pattern. Every dialog, alertdialog role, and Modal/Dialog component needs a non-empty aria-label or aria-labelledby.
+- Scope: desktop-renderer, design-system
+- Cases: 12 (2 bypass checks)
+
+Messages:
+
+- `missingDialogTitle`: {{target}} is missing an accessible title. Add a non-empty aria-label, aria-labelledby, or a titled dialog header so screen readers can announce it. Good example: export const dialog = <Modal open onOpenChange={() => {}} aria-labelledby="edit-title" />;
+
+Good example:
+
+```ts
+export const dialog = <Modal open onOpenChange={() => {}} aria-labelledby="edit-title" />;
 ```
 
 ### tranquility/rule-via-factory

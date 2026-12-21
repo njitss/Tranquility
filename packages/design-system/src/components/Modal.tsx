@@ -138,6 +138,7 @@ export function Modal({
   }
 
   return (
+    // oxlint-disable-next-line tranquility/no-clickable-div -- modal backdrop dismisses only on pointer click; keyboard Escape is handled on the dialog
     <div
       className={cn(
         "fixed inset-0 z-50 flex items-center justify-center bg-scrim-overlay p-gutter-md",

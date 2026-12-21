@@ -265,7 +265,7 @@ export function ReadAloudFab({
           aria-label="Previous paragraph"
           title="Previous paragraph"
           onClick={onPrevParagraph}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={PilcrowLeft} size="sm" />
         </IconButton>
@@ -277,7 +277,7 @@ export function ReadAloudFab({
           aria-label="Previous sentence"
           title="Previous sentence"
           onClick={onPrev}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={RotateCcw} size="sm" />
         </IconButton>
@@ -290,7 +290,7 @@ export function ReadAloudFab({
           aria-label={playButtonLabel}
           title={playButtonTitle}
           onClick={isPlaying ? onPause : onPlay}
-          className="inline-flex shrink-0 items-center justify-center bg-primary text-on-primary shadow-control hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center bg-primary text-on-primary shadow-control hover:brightness-105 active:scale-95 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {isLoading ? renderSpinner() : <Icon icon={isPlaying ? Pause : Play} size="lg" />}
         </IconButton>
@@ -302,7 +302,7 @@ export function ReadAloudFab({
           aria-label="Next sentence"
           title="Next sentence"
           onClick={onNext}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={RotateCw} size="sm" />
         </IconButton>
@@ -315,7 +315,7 @@ export function ReadAloudFab({
           aria-label="Next paragraph"
           title="Next paragraph"
           onClick={onNextParagraph}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={PilcrowRight} size="sm" />
         </IconButton>
@@ -326,7 +326,7 @@ export function ReadAloudFab({
           type="button"
           aria-label="Stop Read-Aloud"
           onClick={onStop}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-error active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-error active:scale-95 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={Square} size="md" />
         </IconButton>
@@ -339,7 +339,7 @@ export function ReadAloudFab({
           type="button"
           aria-label="Read-Aloud playback speed"
           onClick={() => onSpeedChange(nextSpeed(speed))}
-          className="shrink-0 whitespace-nowrap px-2 py-1 rounded-full font-mono text-mono-sm font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="shrink-0 whitespace-nowrap px-2 py-1 rounded-full font-mono text-mono-sm font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {formatNarrationSpeed(speed)}
         </Button>
@@ -371,7 +371,7 @@ export function ReadAloudFab({
           aria-haspopup="dialog"
           aria-expanded={narrationSettingsOpen}
           onClick={onOpenNarrationSettings}
-          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-[transform,background-color,color,filter] duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={MoreHorizontal} size="md" />
         </IconButton>

@@ -2157,7 +2157,7 @@ export function ReadingRoomView({
           event.clientY <= headerZoneHeight && event.clientX >= window.innerWidth - headerZoneWidth;
         setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));
       }}
-      className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
+      className="relative h-dvh w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
       <WindowTitlebar title={book?.title ?? "Reading Room"} />
       <output aria-live="polite" data-testid="read-aloud-announcement" className="sr-only">

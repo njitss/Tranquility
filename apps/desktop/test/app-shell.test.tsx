@@ -178,7 +178,7 @@ describe("AppShell", () => {
       const { container } = render(<AppShell repository={repository} />);
 
       const shellRoot = container.firstElementChild as HTMLElement;
-      expect(shellRoot).toHaveClass("h-screen", "overflow-hidden");
+      expect(shellRoot).toHaveClass("h-dvh", "overflow-hidden");
       const titlebar = screen.getByTestId("window-titlebar");
       expect(titlebar).toHaveClass("bg-transparent");
       expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();

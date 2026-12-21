@@ -26,7 +26,7 @@ describe("ReadingRoomView", () => {
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
 
-    expect(region).toHaveClass("h-screen", "w-screen", "overflow-hidden");
+    expect(region).toHaveClass("h-dvh", "w-screen", "overflow-hidden");
     expect(region).not.toHaveClass("max-w-6xl", "rounded-lg", "border");
 
     const canvas = screen.getByTestId("reader-canvas");

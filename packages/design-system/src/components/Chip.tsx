@@ -87,7 +87,7 @@ export function Chip({
   }
 
   return (
-    <span className={classes} onClick={onClick} {...props}>
+    <span className={classes} {...props}>
       {children}
       {onDismiss ? (
         <button

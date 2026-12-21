@@ -60,7 +60,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
         : (overlay.errorMessage ?? dictationErrorCopy("recognition-failed"));
 
     return (
-      <div className="w-screen h-screen flex items-center justify-center p-1.5">
+      <div className="w-screen h-dvh flex items-center justify-center p-1.5">
         <div
           role="status"
           aria-live="polite"
@@ -102,7 +102,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
   }
 
   return (
-    <div className="w-screen h-screen flex items-center justify-center p-1.5">
+    <div className="w-screen h-dvh flex items-center justify-center p-1.5">
       <div
         className="tq-pill-glass flex items-center gap-2.5 w-full max-w-(--tq-layout-overlay-pill-max-width) min-h-(--tq-layout-overlay-pill-min-height) px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
         data-testid="overlay-pill"

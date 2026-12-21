@@ -693,7 +693,7 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-(--tq-layout-window-titlebar-height) transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-(--tq-layout-window-titlebar-height) transition-[width] duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >

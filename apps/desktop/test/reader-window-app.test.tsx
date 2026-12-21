@@ -64,7 +64,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
         await within(region).findByText(/A quiet desk by a north window/i),
       ).toBeInTheDocument();
       const mainEl = region.closest("main");
-      expect(mainEl).toHaveClass("h-screen", "w-screen", "overflow-hidden");
+      expect(mainEl).toHaveClass("h-dvh", "w-screen", "overflow-hidden");
       expect(mainEl).not.toHaveClass("px-gutter-lg", "py-gutter-lg");
       expect(document.documentElement.dataset.theme).toBe("system");
       expect(region).toHaveAttribute("data-reader-surface", "paper");

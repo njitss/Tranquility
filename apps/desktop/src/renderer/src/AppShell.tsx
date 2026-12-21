@@ -572,7 +572,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   }, [route, bookUndoNotice, activeRepository, refreshLibrary]);
 
   return (
-    <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
+    <div className="relative h-dvh overflow-hidden flex bg-background text-on-surface">
       <WindowTitlebar />
       <LibrarySidebar
         books={books}
