@@ -7,7 +7,7 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
-import type { DragEvent } from "react";
+import type { DragEvent, MouseEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -17,16 +17,26 @@ export interface BookListRowProps {
   book: Book;
   collections: readonly Collection[];
   selected?: boolean;
+  selectedBooks?: readonly Book[];
   onToggleSelected?: (bookId: string) => void;
+  onBookContextMenu?: (book: Book, event: MouseEvent<HTMLElement>) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
+  onAssignBooksToCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onUnassignBooksFromCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
   onCreateCollection?: (
     name: string,
     icon?: CollectionIcon | null,
   ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
-  onRemoveBook?: (bookId: string) => Promise<void> | void;
+  onDeleteBooks?: (bookIds: readonly string[]) => Promise<void> | void;
   onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
   primaryColor?: string;
@@ -39,13 +49,17 @@ export function BookListRow({
   book,
   collections,
   selected = false,
+  selectedBooks = [],
   onToggleSelected,
+  onBookContextMenu,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onAssignBooksToCollection,
+  onUnassignBooksFromCollection,
   onCreateCollection,
   onUpdateBook,
-  onRemoveBook,
+  onDeleteBooks,
   onDragStart,
   onDragEnd,
   primaryColor,
@@ -61,6 +75,7 @@ export function BookListRow({
       aria-busy={pending || undefined}
       data-book-item="true"
       draggable
+      onContextMenu={(event) => onBookContextMenu?.(book, event)}
       onDragStart={(event) => onDragStart?.(book, event)}
       onDragEnd={onDragEnd}
       className={cn(
@@ -147,12 +162,16 @@ export function BookListRow({
       <BookOptionsMenu
         book={book}
         collections={collections}
+        selected={selected}
+        selectedBooks={selectedBooks}
         onOpenBook={onOpenBook}
         onAssignCollection={onAssignCollection}
         onUnassignCollection={onUnassignCollection}
+        onAssignBooksToCollection={onAssignBooksToCollection}
+        onUnassignBooksFromCollection={onUnassignBooksFromCollection}
         onCreateCollection={onCreateCollection}
         onUpdateBook={onUpdateBook}
-        onRemoveBook={onRemoveBook}
+        onDeleteBooks={onDeleteBooks}
         primaryColor={primaryColor}
       />
     </li>
