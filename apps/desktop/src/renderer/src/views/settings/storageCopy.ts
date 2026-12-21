@@ -50,6 +50,35 @@ export const GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason
   error: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
 };
 
+export const ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books appear here.";
+export const ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected:
+    "iCloud Drive isn’t connected. Connect iCloud Drive to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+  auth: "iCloud Drive needs to be reconnected. Disconnect and reconnect iCloud Drive, then try again.",
+  permission:
+    "Tranquility can’t access iCloud Drive. Check Files and Folders permission in System Settings, then try again.",
+  offline:
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on, then try again.",
+  timeout: "iCloud Drive took too long to respond. Try again.",
+  error: "Couldn’t load books stored in the cloud from iCloud Drive. Try again.",
+};
+
+export const FOLDER_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with this folder, your Library books appear here.";
+export const FOLDER_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected: "This folder isn’t connected. Connect a folder to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+  auth: "Reconnect this folder to view books stored in the cloud.",
+  permission:
+    "Tranquility can’t access this folder. Check Files and Folders permission in System Settings, then try again.",
+  offline:
+    "This folder isn’t available right now. Check that the sync folder is available, then try again.",
+  timeout: "Reading this folder took too long. Try again.",
+  error: "Couldn’t load books stored in the cloud from this folder. Try again.",
+};
+
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
   "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
   "state-mismatch": "Google Drive sign-in couldn’t be verified. Try again.",
