@@ -43,6 +43,17 @@ describe("Read-Aloud Now Playing helper protocol contracts", () => {
     ).toMatchObject({ state: "paused" });
 
     expect(
+      NowPlayingHelperCommandSchema.parse({
+        type: "update",
+        protocolVersion: 1,
+        state: "playing",
+        title: "The lantern flickered.",
+        artist: "Tranquility",
+        ownerBookId: null,
+      }),
+    ).toMatchObject({ ownerBookId: null });
+
+    expect(
       NowPlayingHelperClearCommandSchema.parse({
         type: "clear",
         protocolVersion: 1,

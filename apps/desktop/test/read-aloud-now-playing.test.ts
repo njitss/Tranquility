@@ -78,6 +78,12 @@ describe("ReadAloudNowPlayingController", () => {
       title: "The door opened.",
       ownerBookId: "book-b",
     });
+    controller.update({
+      ...PLAYING,
+      state: "paused",
+      title: "The door opened.",
+      ownerBookId: "book-c",
+    });
     controller.update(null);
     controller.update(null);
 
@@ -94,6 +100,15 @@ describe("ReadAloudNowPlayingController", () => {
           state: "paused",
           title: "The door opened.",
           ownerBookId: "book-b",
+        },
+      },
+      {
+        type: "update",
+        presentation: {
+          ...PLAYING,
+          state: "paused",
+          title: "The door opened.",
+          ownerBookId: "book-c",
         },
       },
       { type: "clear" },

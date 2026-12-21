@@ -2273,7 +2273,7 @@ final class NowPlayingController {
         ])
     }
 
-    func update(state: String, title: String, artist: String) {
+    func update(state: String, title: String, artist: String, ownerBookId: String?) {
         guard !terminated, state == "playing" || state == "paused", !title.isEmpty, !artist.isEmpty else {
             emitBadRequest()
             return
@@ -2282,6 +2282,13 @@ final class NowPlayingController {
         var info = infoCenter.nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = title
         info[MPMediaItemPropertyArtist] = artist
+        if let ownerBookId, !ownerBookId.isEmpty {
+            info[MPMediaItemPropertyAlbumTitle] = ownerBookId
+            info[MPNowPlayingInfoPropertyExternalContentIdentifier] = ownerBookId
+        } else {
+            info.removeValue(forKey: MPMediaItemPropertyAlbumTitle)
+            info.removeValue(forKey: MPNowPlayingInfoPropertyExternalContentIdentifier)
+        }
         info[MPNowPlayingInfoPropertyPlaybackRate] = NSNumber(value: playing ? 1.0 : 0.0)
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = NSNumber(value: 1.0)
         infoCenter.nowPlayingInfo = info
@@ -2315,7 +2322,12 @@ final class NowPlayingController {
                 emitBadRequest()
                 return
             }
-            update(state: state, title: title, artist: artist)
+            update(
+                state: state,
+                title: title,
+                artist: artist,
+                ownerBookId: command.ownerBookId
+            )
         case "clear":
             clear()
         default:
