@@ -1,7 +1,8 @@
-import { ArrowRight, Button, Icon, Text } from "@tranquility/design-system";
+import { ArrowRight, Button, Icon, Text, cn } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
 import { formatHoverCardMetadata } from "../../lib/continue-reading.js";
-import { COVER_TONE_STYLES } from "../library/coverTones.js";
+import { BookCoverImage } from "../library/BookCoverImage.js";
+import { COVER_TONE_STYLES, getBookCoverUrl } from "../library/coverTones.js";
 
 export interface ContinueReadingHoverCardProps {
   book: Book;
@@ -21,6 +22,7 @@ function clampProgressPercent(value: number): number {
  */
 export function ContinueReadingHoverCard({ book, onResume }: ContinueReadingHoverCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
+  const coverUrl = getBookCoverUrl(book);
   const progressPercent = clampProgressPercent(book.progressPercent);
   const metadata = formatHoverCardMetadata(book);
 
@@ -34,15 +36,24 @@ export function ContinueReadingHoverCard({ book, onResume }: ContinueReadingHove
     >
       <span className="flex items-center gap-3 px-3.5 py-3">
         <span
-          aria-hidden="true"
+          aria-hidden={!coverUrl}
           style={{ backgroundColor: tone.background, color: tone.foreground }}
-          className="flex h-(--tq-layout-home-hover-card-spine-height) w-(--tq-layout-home-hover-card-spine-width) shrink-0 flex-col justify-between rounded-sm border border-outline-variant/40 p-1 shadow-card"
+          className={cn(
+            "flex h-(--tq-layout-home-hover-card-spine-height) w-(--tq-layout-home-hover-card-spine-width) shrink-0 overflow-hidden rounded-sm border border-outline-variant/40 shadow-card",
+            coverUrl ? "p-0" : "flex-col justify-between p-1",
+          )}
         >
-          <span className="h-0.5 w-2.5 rounded-full bg-current opacity-75" />
-          <span className="flex flex-col gap-0.5">
-            <span className="h-0.5 w-full rounded-full bg-current opacity-90" />
-            <span className="h-0.5 w-2/3 rounded-full bg-current opacity-70" />
-          </span>
+          {coverUrl ? (
+            <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
+          ) : (
+            <>
+              <span className="h-0.5 w-2.5 rounded-full bg-current opacity-75" />
+              <span className="flex flex-col gap-0.5">
+                <span className="h-0.5 w-full rounded-full bg-current opacity-90" />
+                <span className="h-0.5 w-2/3 rounded-full bg-current opacity-70" />
+              </span>
+            </>
+          )}
         </span>
 
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -104,8 +104,27 @@ describe("HomeView", () => {
     expect(within(card).getByText("20%")).toBeInTheDocument();
     expect(within(card).getByText("Lanterns at Dusk")).toBeInTheDocument();
     expect(within(card).getByText("Clara Vance · II. Quiet Corners")).toBeInTheDocument();
+    expect(within(card).queryByRole("img")).not.toBeInTheDocument();
 
     fireEvent.click(card);
     expect(props.onOpenBook).toHaveBeenCalledWith("book-sample-1");
+  });
+
+  it("uses the active book's cover image in the hover card when one is available", () => {
+    const book = TEST_BOOKS[0];
+    if (!book) {
+      throw new Error("Expected TEST_BOOKS fixture");
+    }
+
+    renderHomeView({
+      continueBook: {
+        ...book,
+        coverSha256: "cover-sha-123",
+        coverExt: "jpg",
+      },
+    });
+
+    const cover = screen.getByRole("img", { name: "Lanterns at Dusk cover" });
+    expect(cover).toHaveAttribute("src", "tranquility-blob://covers/cover-sha-123.jpg");
   });
 });

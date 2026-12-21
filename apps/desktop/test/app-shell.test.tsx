@@ -5571,4 +5571,32 @@ describe("AppShell", () => {
       restore();
     }
   });
+
+  it("does not render the Continue Reading hover card when no book has been opened", async () => {
+    const unreadBooks = TEST_BOOKS.map((book) => ({
+      ...book,
+      progressPercent: 0,
+      lastOpenedAt: null,
+    }));
+    const repository = createTestLibraryRepository({ books: unreadBooks });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByRole("heading", { level: 1, name: "Tranquility" });
+      const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
+      fireEvent.click(within(sidebar).getByRole("button", { name: /Expand sidebar/i }));
+      await within(sidebar).findByRole("button", { name: /^All Books\s+4$/ });
+
+      const libraryButton = within(screen.getByRole("main")).getByRole("button", {
+        name: "Library",
+      });
+      fireEvent.focus(libraryButton);
+      fireEvent.mouseEnter(libraryButton);
+      expect(screen.queryByTestId("home-continue-reading-popover")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Continue reading/i })).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
 });
