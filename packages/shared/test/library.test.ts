@@ -913,12 +913,13 @@ describe("Library domain schemas", () => {
     }
   });
 
-  it("validates and decodes large-ish cover uploads without overflowing base64 validation", () => {
-    const bytes = new Uint8Array(4 * 1024 * 1024);
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = (index * 31 + 7) & 0xff;
+  it("validates and decodes large cover uploads without overflowing base64 validation", () => {
+    const pattern = Buffer.from(Array.from({ length: 256 }, (_, index) => (index * 31 + 7) & 0xff));
+    const bytes = Buffer.alloc(4 * 1024 * 1024);
+    for (let offset = 0; offset < bytes.length; offset += pattern.length) {
+      pattern.copy(bytes, offset);
     }
-    const bytesBase64 = Buffer.from(bytes).toString("base64");
+    const bytesBase64 = bytes.toString("base64");
     expect(UpdateBookCoverInputSchema.parse({ bytesBase64, ext: "JPG" })).toEqual({
       bytesBase64,
       ext: "jpg",
@@ -928,6 +929,14 @@ describe("Library domain schemas", () => {
     expect(createHash("sha256").update(decoded).digest("hex")).toBe(
       createHash("sha256").update(bytes).digest("hex"),
     );
+    for (const length of [3, 4, 5]) {
+      const boundaryBytes = Buffer.alloc(length, 7);
+      const boundaryBase64 = boundaryBytes.toString("base64");
+      expect(
+        UpdateBookCoverInputSchema.safeParse({ bytesBase64: boundaryBase64, ext: "png" }).success,
+      ).toBe(true);
+      expect(Buffer.from(decodeBookCoverBase64(boundaryBase64))).toEqual(boundaryBytes);
+    }
     expect(
       UpdateBookCoverInputSchema.safeParse({
         bytesBase64: `${bytesBase64.slice(0, -1)}!`,

@@ -4,7 +4,7 @@ import { useAppTheme } from "../../components/ThemeProvider.js";
 
 const LOGICAL_WIDTH = 680;
 const LOGICAL_HEIGHT = 510;
-const CAMERA_DISTANCE = 7.8;
+const CAMERA_DISTANCE = 8;
 const FIELD_RESOLUTION = 32;
 const TIME_SCALE = 0.078;
 const TAU = Math.PI * 2;
@@ -161,11 +161,11 @@ function renderClothFrame(
   context.globalAlpha = HERO_LINE_OPACITY;
   context.lineWidth = HERO_LINE_WIDTH;
 
-  const sourcesMain = createWaveSources(time, 1.5);
+  const sourcesMain = createWaveSources(time, 1.28);
   drawInterferenceField(
     context,
     sourcesMain,
-    1.5 * 4,
+    1.28 * 4,
     time,
     0,
     0,
@@ -182,7 +182,7 @@ function renderClothFrame(
     sourcesUpper,
     0.8 * 4,
     time + 0.33,
-    1.5,
+    2.45,
     Math.PI / 6,
     0,
     Math.PI / 4,
@@ -197,7 +197,7 @@ function renderClothFrame(
     sourcesLower,
     0.8 * 4,
     time + 0.66,
-    -1.5,
+    -2.45,
     -Math.PI / 6,
     0,
     -Math.PI / 4,
