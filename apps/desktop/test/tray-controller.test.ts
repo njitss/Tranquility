@@ -27,8 +27,6 @@ type TemplateImageMock = {
 
 const electronMocks = vi.hoisted(() => {
   const buildFromTemplate = vi.fn((template: TemplateItem[]) => ({ template }));
-  const appIcon = { id: "mock-app-icon" };
-  const createFromBitmap = vi.fn(() => appIcon);
   const pathImages: TemplateImageMock[] = [];
   const createFromPath = vi.fn((path: string) => {
     const image: TemplateImageMock = {
@@ -63,9 +61,7 @@ const electronMocks = vi.hoisted(() => {
   }
 
   return {
-    appIcon,
     buildFromTemplate,
-    createFromBitmap,
     createFromPath,
     pathImages,
     instances,
@@ -79,7 +75,6 @@ vi.mock("electron", () => ({
   },
   Tray: electronMocks.MockTray,
   nativeImage: {
-    createFromBitmap: electronMocks.createFromBitmap,
     createFromPath: electronMocks.createFromPath,
   },
 }));
@@ -191,7 +186,6 @@ describe("TrayController", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     electronMocks.buildFromTemplate.mockClear();
-    electronMocks.createFromBitmap.mockClear();
     electronMocks.createFromPath.mockClear();
     electronMocks.pathImages.length = 0;
     electronMocks.instances.length = 0;
@@ -209,9 +203,12 @@ describe("TrayController", () => {
 
     expect(electronMocks.instances).toHaveLength(1);
     const trayInstance = electronMocks.instances[0];
-    expect(trayInstance?.icon).toBe(electronMocks.appIcon);
+    const appIcon = electronMocks.pathImages.find((image) =>
+      image.path.endsWith("appTemplate.png"),
+    );
+    expect(trayInstance?.icon).toBe(appIcon);
+    expect(appIcon?.setTemplateImage).toHaveBeenCalledWith(true);
     expect(trayInstance?.setToolTip).toHaveBeenCalledWith("Tranquility");
-    expect(electronMocks.createFromBitmap).toHaveBeenCalledTimes(1);
 
     expect(electronMocks.buildFromTemplate).toHaveBeenCalledTimes(1);
     const template = lastTemplate();
@@ -219,7 +216,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(template.every((item) => item.icon === undefined)).toBe(true);
@@ -247,6 +244,19 @@ describe("TrayController", () => {
     expect(actions.onOpenSettings).toHaveBeenCalledTimes(2);
   });
 
+  it("uses the contrast-safe tile icon without template marking on Windows/Linux", () => {
+    const controller = new TrayController(createActions(), {
+      platform: "win32",
+      assetDir: "/app/resources/tray",
+    });
+    controller.create();
+
+    const trayInstance = electronMocks.instances[0];
+    const tileIcon = electronMocks.pathImages.find((image) => image.path.endsWith("appTile.png"));
+    expect(trayInstance?.icon).toBe(tileIcon);
+    expect(tileIcon?.setTemplateImage).not.toHaveBeenCalled();
+  });
+
   it("dispatching async menu actions logs failures without throwing", async () => {
     const actions = createActions();
     vi.mocked(actions.onReloadApp).mockRejectedValueOnce(new Error("reload failed"));
@@ -270,7 +280,9 @@ describe("TrayController", () => {
         expect.stringContaining("Tranquility tray Open Library action failed"),
       );
       expect(stderrWrite).toHaveBeenCalledWith(
-        expect.stringContaining("Tranquility tray Reload App action failed: Error: reload failed"),
+        expect.stringContaining(
+          "Tranquility tray Reload Tranquility action failed: Error: reload failed",
+        ),
       );
       expect(stderrWrite).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -300,7 +312,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -382,7 +394,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(electronMocks.pathImages.some((image) => image.path.endsWith("playTemplate.png"))).toBe(
@@ -408,7 +420,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -431,7 +443,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
   });
@@ -532,7 +544,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     const statusItem = template.find((item) => item.label === "Sleep timer: 14:52 remaining");
@@ -568,7 +580,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     controller.destroy();
@@ -610,7 +622,7 @@ describe("TrayController", () => {
         "Open Library",
         "Open Settings",
         "---",
-        "Reload App",
+        "Reload Tranquility",
         "Quit Tranquility",
       ]);
       expect(template.some((item) => item.disabled === true)).toBe(false);
@@ -623,7 +635,7 @@ describe("TrayController", () => {
     }
   });
 
-  it("renders identical labels text-only on Windows and Linux without loading template images", () => {
+  it("renders identical labels text-only on Windows and Linux using the tile tray icon", () => {
     const darwin = new TrayController(createActions(), { platform: "darwin" });
     darwin.setOverlayState(playingOwnerOverlay());
     darwin.create();
@@ -641,7 +653,8 @@ describe("TrayController", () => {
       const template = lastTemplate();
       expect(labelsAndSeparators(template)).toEqual(darwinLabels);
       expect(template.every((item) => item.icon === undefined)).toBe(true);
-      expect(electronMocks.createFromPath).not.toHaveBeenCalled();
+      expect(electronMocks.createFromPath).toHaveBeenCalledTimes(1);
+      expect(electronMocks.createFromPath).toHaveBeenCalledWith("appTile.png");
       controller.destroy();
     }
   });
@@ -699,13 +712,39 @@ describe("TrayController", () => {
       }
     }
 
-    const factory = createTrayIconFactory("/app/resources/tray");
+    for (const [name, size] of [
+      ["appTemplate", 16],
+      ["appTemplate@2x", 32],
+      ["appTile", 16],
+      ["appTile@2x", 32],
+    ] as const) {
+      const png = readFileSync(join(resourcesDir, `${name}.png`));
+      expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(png.readUInt32BE(16)).toBe(size);
+      expect(png.readUInt32BE(20)).toBe(size);
+    }
+
+    const factory = createTrayIconFactory("/app/resources/tray", "darwin");
     const image = factory.createTemplateIcon("play");
     expect(electronMocks.createFromPath).toHaveBeenCalledWith(
       "/app/resources/tray/playTemplate.png",
     );
     expect(image.setTemplateImage).toHaveBeenCalledWith(true);
-    expect(factory.createAppIcon()).toBe(electronMocks.appIcon);
+
+    electronMocks.createFromPath.mockClear();
+    const appIcon = factory.createAppIcon();
+    expect(electronMocks.createFromPath).toHaveBeenCalledWith(
+      "/app/resources/tray/appTemplate.png",
+    );
+    expect(appIcon).toBe(electronMocks.pathImages.at(-1));
+    expect(electronMocks.pathImages.at(-1)?.setTemplateImage).toHaveBeenCalledWith(true);
+
+    electronMocks.createFromPath.mockClear();
+    const winFactory = createTrayIconFactory("/app/resources/tray", "win32");
+    const tileIcon = winFactory.createAppIcon();
+    expect(electronMocks.createFromPath).toHaveBeenCalledWith("/app/resources/tray/appTile.png");
+    expect(tileIcon).toBe(electronMocks.pathImages.at(-1));
+    expect(electronMocks.pathImages.at(-1)?.setTemplateImage).not.toHaveBeenCalled();
 
     const builderConfig = readFileSync(join(__dirname, "../electron-builder.yml"), "utf-8");
     expect(builderConfig).toContain("extraResources:");

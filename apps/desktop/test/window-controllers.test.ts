@@ -83,6 +83,7 @@ describe("Window Controllers", () => {
     const settingsController = new SettingsWindowController({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
+      appIconPath: "/tmp/icon.png",
       isQuitting: () => false,
     });
     const overlayController = new OverlayController({
@@ -95,6 +96,8 @@ describe("Window Controllers", () => {
 
     expect(electronMocks.browserWindowCalls).toHaveLength(2);
     expect(electronMocks.browserWindowCalls[0]?.titleBarStyle).toBe("hiddenInset");
+    expect(electronMocks.browserWindowCalls[0]?.icon).toBe("/tmp/icon.png");
+    expect(electronMocks.browserWindowCalls[1]?.icon).toBeUndefined();
     for (const opts of electronMocks.browserWindowCalls) {
       const webPreferences = opts.webPreferences as Record<string, unknown>;
       expect(webPreferences.contextIsolation).toBe(true);

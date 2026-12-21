@@ -66,6 +66,7 @@ describe("ReaderWindowManager", () => {
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
+      appIconPath: "/tmp/icon.png",
       libraryRepository,
       onWindowCountChange,
     });
@@ -76,6 +77,7 @@ describe("ReaderWindowManager", () => {
     const options = electronMocks.browserWindowCalls[0];
     expect(options?.title).toBe("Lanterns at Dusk");
     expect(options?.titleBarStyle).toBe("hiddenInset");
+    expect(options?.icon).toBe("/tmp/icon.png");
     expect(options?.show).toBe(false);
     expect(options?.webPreferences).toEqual({
       preload: "/tmp/preload.cjs",

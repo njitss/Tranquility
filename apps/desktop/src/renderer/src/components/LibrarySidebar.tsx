@@ -721,9 +721,6 @@ export function LibrarySidebar({
               <Text as="p" variant="title-md" className="truncate">
                 Tranquility
               </Text>
-              <Text as="p" variant="label-md" tone="muted" className="truncate">
-                Reading Room
-              </Text>
             </div>
           )}
         </div>

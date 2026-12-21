@@ -212,7 +212,7 @@ export function createDevSupervisor(options = {}) {
       }
       if (code === DEV_RELAUNCH_EXIT_CODE) {
         restarts += 1;
-        log("Tranquility Reload App requested; restarting electron-vite dev...");
+        log("Tranquility Reload Tranquility requested; restarting electron-vite dev...");
         reapWorkerGroupBeforeContinue(start);
         return;
       }

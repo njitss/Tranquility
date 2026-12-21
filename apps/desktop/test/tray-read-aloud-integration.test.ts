@@ -29,8 +29,6 @@ type TemplateItem = {
 
 const electronMocks = vi.hoisted(() => {
   const buildFromTemplate = vi.fn((template: TemplateItem[]) => ({ template }));
-  const appIcon = { id: "mock-app-icon" };
-  const createFromBitmap = vi.fn(() => appIcon);
   const pathImages: Array<{
     id: string;
     path: string;
@@ -74,9 +72,7 @@ const electronMocks = vi.hoisted(() => {
   }
 
   return {
-    appIcon,
     buildFromTemplate,
-    createFromBitmap,
     createFromPath,
     pathImages,
     instances,
@@ -90,7 +86,6 @@ vi.mock("electron", () => ({
   },
   Tray: electronMocks.MockTray,
   nativeImage: {
-    createFromBitmap: electronMocks.createFromBitmap,
     createFromPath: electronMocks.createFromPath,
   },
 }));
@@ -312,7 +307,6 @@ describe("TrayController Read-Aloud integration", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     electronMocks.buildFromTemplate.mockClear();
-    electronMocks.createFromBitmap.mockClear();
     electronMocks.createFromPath.mockClear();
     electronMocks.pathImages.length = 0;
     electronMocks.instances.length = 0;
@@ -335,7 +329,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(builds()).toBe(1);
@@ -356,7 +350,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(builds()).toBe(1);
@@ -378,7 +372,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(builds()).toBe(1);
@@ -389,7 +383,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     expect(builds()).toBe(1);
@@ -414,7 +408,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
     const buildsAfterPlaying = builds();
@@ -478,7 +472,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
   });
@@ -501,7 +495,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -572,7 +566,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -618,7 +612,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -669,7 +663,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
 
@@ -690,7 +684,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
-      "Reload App",
+      "Reload Tranquility",
       "Quit Tranquility",
     ]);
   });
