@@ -11,7 +11,7 @@
     "dist:mac": "electron-vite build && electron-builder --mac --arm64",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "test": "ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron ./node_modules/vitest/vitest.mjs run --coverage",
+    "test": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron ./node_modules/vitest/vitest.mjs run --coverage",
     "rebuild:native": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {

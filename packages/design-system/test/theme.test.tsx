@@ -9,14 +9,17 @@ import {
   DEFAULT_THEME_SLOT_ID,
   pickContrastingTextColor,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   THEME_OVERRIDE_PROPERTY_ALLOWLIST,
+  applyDocumentTheme,
   applyThemeOverrides,
   clearThemeOverrides,
   resolveAppTheme,
   resolveReaderTheme,
   tokens,
+  useSyncTheme,
+  useSystemPrefersDark,
   useThemeOverrides,
 } from "../src/index.js";
 
@@ -710,6 +713,91 @@ describe("runtime theme override application", () => {
     target.remove();
   });
 
+  it("ignores null targets, null overrides, and document-less theme application", () => {
+    const untracked = document.createElement("div");
+    clearThemeOverrides(null);
+    clearThemeOverrides(undefined);
+    clearThemeOverrides(untracked);
+    applyThemeOverrides(null, { "--tq-primary": "#123456" });
+    applyThemeOverrides(undefined, { "--tq-primary": "#123456" });
+
+    const element = document.createElement("div");
+    element.style.setProperty("--tq-primary", "#111111");
+    applyThemeOverrides(element, null);
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("#111111");
+    applyThemeOverrides(element, undefined);
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("#111111");
+
+    applyDocumentTheme("dark", { documentElement: null } as unknown as Document);
+    applyDocumentTheme("dark", undefined);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("syncs document theme preferences through useSyncTheme", () => {
+    const { rerender } = renderHook(({ theme }) => useSyncTheme(theme), {
+      initialProps: { theme: "dark" as const },
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    rerender({ theme: "light" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("tracks system dark preference with modern and legacy matchMedia listeners", () => {
+    const originalMatchMedia = window.matchMedia;
+    try {
+      const listeners = new Set<(event: MediaQueryListEvent) => void>();
+      const removeEventListener = vi.fn();
+      window.matchMedia = vi.fn().mockReturnValue({
+        matches: true,
+        media: "(prefers-color-scheme: dark)",
+        addEventListener: (_event: string, listener: (event: MediaQueryListEvent) => void) => {
+          listeners.add(listener);
+        },
+        removeEventListener,
+      }) as unknown as typeof window.matchMedia;
+
+      const modern = renderHook(() => useSystemPrefersDark());
+      expect(modern.result.current).toBe(true);
+      act(() => {
+        for (const listener of listeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(modern.result.current).toBe(false);
+      modern.unmount();
+      expect(removeEventListener).toHaveBeenCalled();
+
+      const legacyListeners = new Set<(event: MediaQueryListEvent) => void>();
+      const removeListener = vi.fn();
+      window.matchMedia = vi.fn().mockReturnValue({
+        matches: false,
+        media: "(prefers-color-scheme: dark)",
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          legacyListeners.add(listener);
+        },
+        removeListener,
+      }) as unknown as typeof window.matchMedia;
+      const legacy = renderHook(() => useSystemPrefersDark());
+      expect(legacy.result.current).toBe(false);
+      act(() => {
+        for (const listener of legacyListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(legacy.result.current).toBe(true);
+      legacy.unmount();
+      expect(removeListener).toHaveBeenCalled();
+
+      window.matchMedia = undefined as unknown as typeof window.matchMedia;
+      const unavailable = renderHook(() => useSystemPrefersDark());
+      expect(unavailable.result.current).toBe(false);
+      unavailable.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
   it("keeps every resolved override key within the exported allowlist", () => {
     const fullAppTheme = appTheme({
       colors: {
@@ -746,6 +834,100 @@ describe("runtime theme override application", () => {
     });
     for (const key of [...Object.keys(app.overrides), ...Object.keys(reader.overrides)]) {
       expect(THEME_OVERRIDE_PROPERTY_ALLOWLIST).toContain(key);
+    }
+  });
+
+  it("syncs the document theme through useSyncTheme and tolerates a missing document", () => {
+    const missingDocument = {} as Document;
+    applyDocumentTheme("dark", missingDocument);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    const { rerender } = renderHook(({ theme }) => useSyncTheme(theme), {
+      initialProps: { theme: "dark" as const },
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    rerender({ theme: "light" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("tracks system appearance changes through matchMedia change events", () => {
+    let listener: ((event: MediaQueryListEvent) => void) | null = null;
+    const removeEventListener = vi.fn();
+    const addEventListener = vi.fn(
+      (_event: string, handler: (event: MediaQueryListEvent) => void) => {
+        listener = handler;
+      },
+    );
+    const matchMedia = vi.fn(() => ({
+      matches: false,
+      addEventListener,
+      removeEventListener,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }));
+    const original = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMedia,
+    });
+    try {
+      const { result, unmount } = renderHook(() => useSystemPrefersDark());
+      expect(result.current).toBe(false);
+      expect(addEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+      act(() => {
+        listener?.({ matches: true } as MediaQueryListEvent);
+      });
+      expect(result.current).toBe(true);
+      unmount();
+      expect(removeEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(window, "matchMedia");
+      } else {
+        Object.defineProperty(window, "matchMedia", original);
+      }
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("falls back to legacy matchMedia listeners when addEventListener is unavailable", () => {
+    let listener: ((event: MediaQueryListEvent) => void) | null = null;
+    const removeListener = vi.fn();
+    const addListener = vi.fn((handler: (event: MediaQueryListEvent) => void) => {
+      listener = handler;
+    });
+    const matchMedia = vi.fn(
+      () =>
+        ({
+          matches: true,
+          addListener,
+          removeListener,
+        }) as unknown as MediaQueryList,
+    );
+    const original = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMedia,
+    });
+    try {
+      const { result, unmount } = renderHook(() => useSystemPrefersDark());
+      expect(result.current).toBe(true);
+      expect(addListener).toHaveBeenCalledWith(expect.any(Function));
+      act(() => {
+        listener?.({ matches: false } as MediaQueryListEvent);
+      });
+      expect(result.current).toBe(false);
+      unmount();
+      expect(removeListener).toHaveBeenCalledWith(expect.any(Function));
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(window, "matchMedia");
+      } else {
+        Object.defineProperty(window, "matchMedia", original);
+      }
+      vi.restoreAllMocks();
     }
   });
 });

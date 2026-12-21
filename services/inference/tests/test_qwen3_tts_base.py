@@ -208,3 +208,51 @@ async def test_qwen3_base_icl_vs_xvector_seed_consistency_and_cancel(
             await gated_provider.cancel()
             gate.set()
     assert received == 1
+
+
+@pytest.mark.asyncio
+async def test_qwen3_base_guards_unloaded_state_and_defaults_to_first_custom_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voices_dir = tmp_path / "voices"
+    voices_dir.mkdir()
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
+
+    provider = Qwen3TTSBaseProvider(
+        model_loader=lambda _mid: _FakeBaseModel(),
+        runtime_probe=lambda: (True, None),
+        seed_fn=lambda _seed: None,
+    )
+    with pytest.raises(RuntimeError, match="Qwen3TTSBaseProvider has no loaded model"):
+        async for _ in provider.synthesize_stream("Before load."):
+            pass
+
+    fake_model = _FakeBaseModel(chunks_per_call=1)
+    loaded = Qwen3TTSBaseProvider(
+        model_loader=lambda _mid: fake_model,
+        runtime_probe=lambda: (True, None),
+        seed_fn=lambda _seed: None,
+    )
+    await loaded.load_model(QWEN3_BASE_MODEL_0_6B)
+    with pytest.raises(ValueError, match="No Custom Voices are available"):
+        async for _ in loaded.synthesize_stream("No voices yet.", voice_id=None):
+            pass
+
+    wav_path = _write_custom_voice(
+        voices_dir,
+        "first-voice",
+        name="First Voice",
+        language="en",
+        ref_text="Hello there.",
+    )
+    chunks = [
+        chunk
+        async for chunk in loaded.synthesize_stream(
+            "Default custom voice.",
+            voice_id=None,
+            params={"language": "en"},
+        )
+    ]
+    assert len(chunks) == 1
+    assert fake_model.calls[-1]["ref_audio"] == str(wav_path)
+    assert fake_model.calls[-1]["ref_text"] == "Hello there."
