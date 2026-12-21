@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Bookmark, Highlight } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Overlayer } from "../src/renderer/src/vendor/foliate-js/overlayer.js";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import {
   type PageIndex,
@@ -814,21 +815,214 @@ describe("Reading Room live annotation page numbers", () => {
       ).toBe(false);
       expect(calls).toHaveLength(1);
 
-      let drawnColor: string | undefined;
+      let drawnOptions: Record<string, unknown> | undefined;
       foliateView.dispatchEvent(
         new CustomEvent("draw-annotation", {
           detail: {
             annotation: { color: "botanical-sage" },
-            draw: (_fn: unknown, options?: { color?: string }) => {
-              drawnColor = options?.color;
+            draw: (_fn: unknown, options?: Record<string, unknown>) => {
+              drawnOptions = options;
               return document.createElementNS("http://www.w3.org/2000/svg", "g");
             },
           },
         }),
       );
-      expect(drawnColor).toBe("#112233");
+      expect(drawnOptions).toEqual({
+        color: "#112233",
+        radius: 4,
+        paddingX: 4,
+        paddingY: 3,
+        fillLineGaps: true,
+      });
+      expect(foliateView.style.getPropertyValue("--overlayer-highlight-opacity")).toBe("0.38");
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: original });
     }
+  });
+
+  it("draws saved Highlights with shared rounded, padded, gap-filled shape options and keeps palette color and overlayer opacity", async () => {
+    const { repository, epubBook } = await makeLiveEpubRepository();
+    const { measurer } = createFakeMeasurer();
+
+    const { unmount } = render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toEqual(
+        expect.arrayContaining([
+          { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
+          { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
+        ]),
+      );
+    });
+
+    expect(foliateView.style.getPropertyValue("--overlayer-highlight-opacity")).toBe("0.38");
+
+    let drawnFn: unknown;
+    let drawnOptions: Record<string, unknown> | undefined;
+    foliateView.dispatchEvent(
+      new CustomEvent("draw-annotation", {
+        detail: {
+          annotation: { color: "botanical-sage" },
+          draw: (fn: unknown, options?: Record<string, unknown>) => {
+            drawnFn = fn;
+            drawnOptions = options;
+            return document.createElementNS("http://www.w3.org/2000/svg", "g");
+          },
+        },
+      }),
+    );
+
+    expect(drawnFn).toBe(Overlayer.highlight);
+    expect(drawnOptions).toEqual({
+      color: "#597D58",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+
+    unmount();
+  });
+
+  it("keeps saved Highlight shape options through overlayer redraw and overlay recreation after pagination", async () => {
+    const { repository, epubBook } = await makeLiveEpubRepository();
+    const { measurer } = createFakeMeasurer();
+
+    const { unmount } = render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    await waitFor(() => expect(foliateView.addedAnnotations).toHaveLength(2));
+
+    const multiLineRange = {
+      getClientRects: () =>
+        [
+          { left: 10, top: 10, width: 80, height: 18, right: 90, bottom: 28 },
+          { left: 10, top: 42, width: 60, height: 18, right: 70, bottom: 60 },
+        ] as unknown as DOMRectList,
+    } as unknown as Range;
+    const drawSavedHighlight = (overlayer: Overlayer) => {
+      let options: Record<string, unknown> | undefined;
+      foliateView.dispatchEvent(
+        new CustomEvent("draw-annotation", {
+          detail: {
+            annotation: { color: "botanical-sage" },
+            draw: (fn: (rects: DOMRect[], opts?: Record<string, unknown>) => SVGElement, opts) => {
+              options = opts;
+              overlayer.add(HL_CH1_CFI, multiLineRange, fn, opts);
+              return overlayer.element;
+            },
+          },
+        }),
+      );
+      return options;
+    };
+    const readRects = (overlayer: Overlayer) =>
+      Array.from(overlayer.element.querySelectorAll("rect")).map((rect) => ({
+        x: Number(rect.getAttribute("x")),
+        y: Number(rect.getAttribute("y")),
+        width: Number(rect.getAttribute("width")),
+        height: Number(rect.getAttribute("height")),
+        rx: Number(rect.getAttribute("rx")),
+      }));
+    const expectedOptions = {
+      color: "#597D58",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    };
+    const expectedRects = [
+      { x: 6, y: 7, width: 88, height: 30, rx: 4 },
+      { x: 6, y: 33, width: 68, height: 30, rx: 4 },
+    ];
+
+    const initialOverlayer = new Overlayer();
+    expect(drawSavedHighlight(initialOverlayer)).toEqual(expectedOptions);
+    expect(readRects(initialOverlayer)).toEqual(expectedRects);
+    expect(initialOverlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
+
+    initialOverlayer.redraw();
+    expect(readRects(initialOverlayer)).toEqual(expectedRects);
+
+    // Pagination recreates the overlayer and re-adds saved Highlight annotations.
+    foliateView.addedAnnotations.length = 0;
+    fireEvent(foliateView, new CustomEvent("create-overlay", { detail: { index: 0 } }));
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toEqual(
+        expect.arrayContaining([
+          { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
+          { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
+        ]),
+      );
+    });
+    const recreatedOverlayer = new Overlayer();
+    expect(drawSavedHighlight(recreatedOverlayer)).toEqual(expectedOptions);
+    expect(readRects(recreatedOverlayer)).toEqual(expectedRects);
+
+    unmount();
+  });
+
+  it("deletes the Foliate annotation for a removed saved Highlight while keeping remaining Highlight drawing options", async () => {
+    const { repository, epubBook } = await makeLiveEpubRepository();
+    const { measurer } = createFakeMeasurer();
+
+    const { unmount } = render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    await waitFor(() => expect(foliateView.addedAnnotations).toHaveLength(2));
+
+    fireEvent(foliateView, new CustomEvent("show-annotation", { detail: { value: HL_CH1_CFI } }));
+    const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    fireEvent.click(within(popover).getByRole("button", { name: /Remove highlight/i }));
+
+    await waitFor(() => {
+      expect(foliateView.deletedAnnotations).toEqual([{ value: HL_CH1_CFI }]);
+    });
+    expect(
+      (await repository.listAnnotations(epubBook.id)).some(
+        (annotation) => annotation.id === "hl-live-ch1",
+      ),
+    ).toBe(false);
+
+    let remainingOptions: Record<string, unknown> | undefined;
+    foliateView.dispatchEvent(
+      new CustomEvent("draw-annotation", {
+        detail: {
+          annotation: { color: "cerulean" },
+          draw: (_fn: unknown, options?: Record<string, unknown>) => {
+            remainingOptions = options;
+            return document.createElementNS("http://www.w3.org/2000/svg", "g");
+          },
+        },
+      }),
+    );
+    expect(remainingOptions).toEqual({
+      color: "#4A86C4",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+
+    unmount();
   });
 });
