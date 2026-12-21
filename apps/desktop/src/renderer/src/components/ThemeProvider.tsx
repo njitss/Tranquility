@@ -5,13 +5,12 @@ import {
   useSystemPrefersDark,
   useThemeOverrides,
 } from "@tranquility/design-system";
-import { type AppSettings, type AppTheme, resolveActiveThemeSelection } from "@tranquility/shared";
+import { type AppSettings, type AppTheme } from "@tranquility/shared";
 import { type ReactNode, createContext, useContext, useMemo } from "react";
 
 export interface AppThemeContextValue {
   currentTheme: AppTheme;
   systemPrefersDark: boolean;
-  customAppThemeActive: boolean;
   resolvedAppTheme: ResolvedAppTheme;
 }
 
@@ -46,11 +45,6 @@ export function ThemeProvider({ settings, children }: ThemeProviderProps) {
       }),
     [currentTheme, settings?.appearance, systemPrefersDark],
   );
-  const customAppThemeActive = settings
-    ? resolveActiveThemeSelection(settings.appearance.appTheme, { systemPrefersDark }).kind !==
-      "none"
-    : false;
-
   useSyncTheme(resolvedAppTheme.dataTheme);
   useThemeOverrides(resolvedAppTheme.overrides);
 
@@ -58,10 +52,9 @@ export function ThemeProvider({ settings, children }: ThemeProviderProps) {
     () => ({
       currentTheme,
       systemPrefersDark,
-      customAppThemeActive,
       resolvedAppTheme,
     }),
-    [currentTheme, systemPrefersDark, customAppThemeActive, resolvedAppTheme],
+    [currentTheme, systemPrefersDark, resolvedAppTheme],
   );
 
   return (

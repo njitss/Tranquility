@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -93,7 +93,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontSizePx: 18 });
   });
 
-  it("switches the Reader themes radiogroup (Paper, Warm, Obsidian, System) with built-in clears", async () => {
+  it("switches the Reader theme cards (Light, Warm, Dark, System) by mode without clearing selections", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
@@ -106,26 +106,36 @@ describe("ReaderFormattingPopover", () => {
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
     const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
-    const paperRadio = within(themeGroup).getByRole("radio", { name: /Paper/i });
-    const warmRadio = within(themeGroup).getByRole("radio", { name: /Warm/i });
-    const obsidianRadio = within(themeGroup).getByRole("radio", { name: /Obsidian/i });
-    const matchRadio = within(themeGroup).getByRole("radio", { name: /^System$/ });
+    const lightRadio = within(themeGroup).getByRole("radio", { name: /^Light$/ });
+    const warmRadio = within(themeGroup).getByRole("radio", { name: /^Warm$/ });
+    const darkRadio = within(themeGroup).getByRole("radio", { name: /^Dark$/ });
+    const systemRadio = within(themeGroup).getByRole("radio", { name: /^System$/ });
 
-    expect(paperRadio).toBeChecked();
-    expect(paperRadio).toHaveAttribute("aria-checked", "true");
+    expect(systemRadio).toBeChecked();
+    expect(systemRadio).toHaveAttribute("aria-checked", "true");
+    expect(lightRadio).not.toBeChecked();
     expect(warmRadio).not.toBeChecked();
-    expect(obsidianRadio).not.toBeChecked();
-    expect(matchRadio).not.toBeChecked();
+    expect(darkRadio).not.toBeChecked();
+    expect(region).toHaveAttribute("data-reader-surface", "system");
+    expect(region).toHaveAttribute("data-theme", "light");
+    expect(lightRadio).toHaveStyle({ backgroundColor: "var(--tq-swatch-bg)" });
+    expect(lightRadio.style.getPropertyValue("--tq-swatch-bg")).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(warmRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#EFEAD6");
+    expect(darkRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#181918");
+
+    fireEvent.click(lightRadio);
+    expect(lightRadio).toBeChecked();
+    expect(systemRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "paper");
     expect(region).toHaveAttribute("data-theme", "light");
-    expect(paperRadio).toHaveStyle({ backgroundColor: "var(--tq-swatch-bg)" });
-    expect(paperRadio.style.getPropertyValue("--tq-swatch-bg")).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(warmRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#EFEAD6");
-    expect(obsidianRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#181918");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({
+      surfaceTheme: "paper",
+      matchSystemTheme: false,
+    });
 
     fireEvent.click(warmRadio);
     expect(warmRadio).toBeChecked();
-    expect(paperRadio).not.toBeChecked();
+    expect(lightRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "warm");
     expect(region).not.toHaveAttribute("data-theme");
     expect(updateFormattingSpy).toHaveBeenCalledWith({
@@ -133,8 +143,8 @@ describe("ReaderFormattingPopover", () => {
       matchSystemTheme: false,
     });
 
-    fireEvent.click(obsidianRadio);
-    expect(obsidianRadio).toBeChecked();
+    fireEvent.click(darkRadio);
+    expect(darkRadio).toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "obsidian");
     expect(region).toHaveAttribute("data-theme", "dark");
     expect(updateFormattingSpy).toHaveBeenCalledWith({
@@ -142,28 +152,17 @@ describe("ReaderFormattingPopover", () => {
       matchSystemTheme: false,
     });
 
-    fireEvent.click(matchRadio);
-    expect(matchRadio).toBeChecked();
-    expect(obsidianRadio).not.toBeChecked();
+    fireEvent.click(systemRadio);
+    expect(systemRadio).toBeChecked();
+    expect(darkRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "system");
     expect(region).toHaveAttribute("data-theme", "light");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ matchSystemTheme: true });
-
-    fireEvent.click(paperRadio);
-    expect(paperRadio).toBeChecked();
-    expect(matchRadio).not.toBeChecked();
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
-    expect(region).toHaveAttribute("data-theme", "light");
-    expect(updateFormattingSpy).toHaveBeenLastCalledWith({
-      surfaceTheme: "paper",
-      matchSystemTheme: false,
-    });
+    expect(updateFormattingSpy).toHaveBeenLastCalledWith({ matchSystemTheme: true });
   });
 
-  it("shows the active Custom Reader Theme banner, leaves presets unpressed, and clears custom on Clear, preset selection, System, and Reset", async () => {
+  it("keeps a Single Reader Theme active across cards, lets Warm temporarily override it, and never calls Clear", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
-    const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
     const updateSettings = vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS));
     installTestBridge(createTestBridge({ updateSettings }));
 
@@ -176,7 +175,7 @@ describe("ReaderFormattingPopover", () => {
     };
     appearance.readerTheme = { activeCustomThemeId: customTheme.id, customThemes: [customTheme] };
 
-    const { unmount } = render(
+    render(
       <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
     );
 
@@ -185,87 +184,61 @@ describe("ReaderFormattingPopover", () => {
     expect(region).toHaveAttribute("data-reader-surface", "custom");
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
-    let dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
     expect(await within(dialog).findByTestId("custom-reader-theme-banner")).toHaveTextContent(
       "Custom Reader Theme: Cozy Evening",
     );
+    expect(within(dialog).queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
     const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
-    expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /^System$/ })).not.toBeChecked();
+    expect(within(themeGroup).getByRole("radio", { name: /^Light Cozy Evening$/ })).toHaveStyle({
+      "--tq-swatch-bg": "#f6efe0",
+    });
+    expect(
+      within(themeGroup).getByRole("radio", { name: /^Dark Cozy Evening$/ }),
+    ).toBeInTheDocument();
+    expect(within(themeGroup).getByRole("radio", { name: /^System Cozy Evening$/ })).toBeChecked();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
+    fireEvent.click(within(themeGroup).getByRole("radio", { name: /^Warm$/ }));
+    expect(region).toHaveAttribute("data-reader-surface", "warm");
+    expect(within(dialog).queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+    expect(within(themeGroup).getByRole("radio", { name: /^Warm$/ })).toBeChecked();
+    expect(updateFormattingSpy).toHaveBeenCalledWith({
+      surfaceTheme: "warm",
+      matchSystemTheme: false,
+    });
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(within(themeGroup).getByRole("radio", { name: /^System Cozy Evening$/ }));
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(within(dialog).getByTestId("custom-reader-theme-banner")).toHaveTextContent(
+      "Custom Reader Theme: Cozy Evening",
+    );
+    expect(updateFormattingSpy).toHaveBeenLastCalledWith({ matchSystemTheme: true });
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(within(themeGroup).getByRole("radio", { name: /^Light Cozy Evening$/ }));
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
     expect(updateFormattingSpy).toHaveBeenLastCalledWith({
       surfaceTheme: "paper",
       matchSystemTheme: false,
     });
-    expect(updateSettings).toHaveBeenLastCalledWith({
-      appearance: {
-        readerTheme: { activeCustomThemeId: null, customThemes: [customTheme] },
-      },
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
+    expect(updateSettings).not.toHaveBeenCalled();
 
-    unmount();
-
-    // Preset selection clears custom and applies the preset.
-    const { unmount: unmountPreset } = render(
-      <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
-    );
-    const presetRegion = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(presetRegion).findByText(/A quiet desk by a north window/i);
-    fireEvent.click(within(presetRegion).getByRole("button", { name: /Aa/i }));
-    dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Warm/i }));
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(presetRegion).toHaveAttribute("data-reader-surface", "warm");
-    expect(updateFormattingSpy).toHaveBeenLastCalledWith({
-      surfaceTheme: "warm",
-      matchSystemTheme: false,
-    });
-    updateSettings.mockClear();
-    unmountPreset();
-
-    // System clears custom.
-    const { unmount: unmountMatch } = render(
-      <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
-    );
-    const matchRegion = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(matchRegion).findByText(/A quiet desk by a north window/i);
-    fireEvent.click(within(matchRegion).getByRole("button", { name: /Aa/i }));
-    dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    fireEvent.click(within(dialog).getByRole("radio", { name: /^System$/ }));
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(matchRegion).toHaveAttribute("data-reader-surface", "system");
-    expect(updateSettings).toHaveBeenCalledWith({
-      appearance: {
-        readerTheme: { activeCustomThemeId: null, customThemes: [customTheme] },
-      },
-    });
-    unmountMatch();
-
-    // Reset to Defaults resets formatting and custom to Paper.
-    const { unmount: unmountReset } = render(
-      <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
-    );
-    const resetRegion = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(resetRegion).findByText(/A quiet desk by a north window/i);
-    fireEvent.click(within(resetRegion).getByRole("button", { name: /Aa/i }));
-    dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
     fireEvent.click(within(dialog).getByRole("button", { name: /Reset to Defaults/i }));
-    expect(resetFormattingSpy).toHaveBeenCalled();
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(resetRegion).toHaveAttribute("data-reader-surface", "paper");
-    unmountReset();
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(within(dialog).getByTestId("custom-reader-theme-banner")).toHaveTextContent(
+      "Custom Reader Theme: Cozy Evening",
+    );
+    const resetPatch = updateFormattingSpy.mock.calls.at(-1)?.[0];
+    expect(resetPatch).toMatchObject({ brightness: 100, fontSizePx: 18 });
+    expect(resetPatch).not.toHaveProperty("surfaceTheme");
+    expect(resetPatch).not.toHaveProperty("matchSystemTheme");
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 
-  it("clears both pair selections from the custom Reader Theme banner", async () => {
+  it("previews pair slot themes on mode cards, resolves Light/Dark slots, and preserves pair selections on card clicks", async () => {
     const repository = createTestLibraryRepository();
+    const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
     const updateSettings = vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS));
     installTestBridge(createTestBridge({ updateSettings }));
 
@@ -303,23 +276,37 @@ describe("ReaderFormattingPopover", () => {
     expect(await within(dialog).findByTestId("custom-reader-theme-banner")).toHaveTextContent(
       "Custom Reader Theme: Cozy Day",
     );
+    const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
+    expect(within(themeGroup).getByRole("radio", { name: /^System Cozy Day$/ })).toBeChecked();
+    const darkCard = within(themeGroup).getByRole("radio", { name: /^Dark Cozy Night$/ });
+    expect(darkCard).toHaveStyle({ "--tq-swatch-bg": "#101112" });
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
-    expect(updateSettings).toHaveBeenLastCalledWith({
-      appearance: {
-        readerTheme: {
-          ...appearance.readerTheme,
-          activeCustomThemeId: null,
-          lightCustomThemeId: null,
-          darkCustomThemeId: null,
-        },
-      },
+    fireEvent.click(darkCard);
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(region).toHaveAttribute("data-theme", "dark");
+    expect(within(dialog).getByTestId("custom-reader-theme-banner")).toHaveTextContent(
+      "Custom Reader Theme: Cozy Night",
+    );
+    expect(updateFormattingSpy).toHaveBeenLastCalledWith({
+      surfaceTheme: "obsidian",
+      matchSystemTheme: false,
     });
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(within(themeGroup).getByRole("radio", { name: /^Warm$/ }));
+    expect(region).toHaveAttribute("data-reader-surface", "warm");
+    expect(within(dialog).queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(within(themeGroup).getByRole("radio", { name: /^System Cozy Day$/ }));
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(within(dialog).getByTestId("custom-reader-theme-banner")).toHaveTextContent(
+      "Custom Reader Theme: Cozy Day",
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 
-  it("shows the default pair slot in the custom Reader Theme banner and clears both slots", async () => {
+  it("shows no custom banner for a default pair slot and resolves the custom dark slot on Dark", async () => {
     const repository = createTestLibraryRepository();
     const updateSettings = vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS));
     installTestBridge(createTestBridge({ updateSettings }));
@@ -355,28 +342,19 @@ describe("ReaderFormattingPopover", () => {
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    expect(await within(dialog).findByTestId("custom-reader-theme-banner")).toHaveTextContent(
-      "Custom Reader Theme: Default Light",
-    );
+    expect(within(dialog).queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
     const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
-    expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
-    expect(within(themeGroup).getByRole("radio", { name: /^System$/ })).not.toBeChecked();
+    expect(within(themeGroup).getByRole("radio", { name: /^System$/ })).toBeChecked();
+    expect(within(themeGroup).getByRole("radio", { name: /^Light$/ })).toBeInTheDocument();
+    const darkCard = within(themeGroup).getByRole("radio", { name: /^Dark Cozy Night$/ });
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
-    expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
-    expect(updateSettings).toHaveBeenLastCalledWith({
-      appearance: {
-        readerTheme: {
-          ...appearance.readerTheme,
-          activeCustomThemeId: null,
-          lightCustomThemeId: null,
-          darkCustomThemeId: null,
-        },
-      },
-    });
+    fireEvent.click(darkCard);
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(region).toHaveAttribute("data-theme", "dark");
+    expect(within(dialog).getByTestId("custom-reader-theme-banner")).toHaveTextContent(
+      "Custom Reader Theme: Cozy Night",
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
   });
 
   it("cycles Font through Gelasio, Commissioner, and Red Hat Mono and updates Reading Room typography", async () => {
@@ -532,7 +510,7 @@ describe("ReaderFormattingPopover", () => {
     // Change surface & brightness too, then Reset to Defaults
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    fireEvent.click(within(reopenedDialog).getByRole("radio", { name: /Obsidian/i }));
+    fireEvent.click(within(reopenedDialog).getByRole("radio", { name: /^Dark$/ }));
     fireEvent.change(within(reopenedDialog).getByRole("slider", { name: /Page Brightness/i }), {
       target: { value: "60" },
     });
@@ -544,8 +522,8 @@ describe("ReaderFormattingPopover", () => {
     });
     fireEvent.click(resetButton);
 
-    expect(resetFormattingSpy).toHaveBeenCalledTimes(1);
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
+    expect(resetFormattingSpy).not.toHaveBeenCalled();
+    expect(region).toHaveAttribute("data-reader-surface", "obsidian");
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(1)");
     const footerAfterReset = region.querySelector("#reader-footer") as HTMLElement;
     expect(within(footerAfterReset).getByText(/12\s*\/\s*13/)).toBeInTheDocument();

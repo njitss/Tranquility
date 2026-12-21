@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, useAppTheme } from "../src/renderer/src/components/ThemeProvider.js";
 
 function ThemeProbe() {
-  const { currentTheme, systemPrefersDark, customAppThemeActive, resolvedAppTheme } = useAppTheme();
+  const { currentTheme, systemPrefersDark, resolvedAppTheme } = useAppTheme();
   return (
     <output data-testid="theme-probe">
       {currentTheme}:{resolvedAppTheme.scheme}:{resolvedAppTheme.dataTheme}:
-      {String(systemPrefersDark)}:{String(customAppThemeActive)}
+      {String(systemPrefersDark)}
     </output>
   );
 }
@@ -55,19 +55,19 @@ describe("ThemeProvider", () => {
       <ThemeProvider settings={settingsWithTheme("system")}>{() => <ThemeProbe />}</ThemeProvider>,
     );
 
-    expect(screen.getByTestId("theme-probe")).toHaveTextContent("system:dark:system:true:false");
+    expect(screen.getByTestId("theme-probe")).toHaveTextContent("system:dark:system:true");
     expect(document.documentElement.dataset.theme).toBe("system");
 
     rerender(
       <ThemeProvider settings={settingsWithTheme("light")}>{() => <ThemeProbe />}</ThemeProvider>,
     );
-    expect(screen.getByTestId("theme-probe")).toHaveTextContent("light:light:light:true:false");
+    expect(screen.getByTestId("theme-probe")).toHaveTextContent("light:light:light:true");
     expect(document.documentElement.dataset.theme).toBe("light");
 
     rerender(
       <ThemeProvider settings={settingsWithTheme("dark")}>{() => <ThemeProbe />}</ThemeProvider>,
     );
-    expect(screen.getByTestId("theme-probe")).toHaveTextContent("dark:dark:dark:true:false");
+    expect(screen.getByTestId("theme-probe")).toHaveTextContent("dark:dark:dark:true");
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 });

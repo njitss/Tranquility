@@ -162,7 +162,7 @@ export const ReaderFormattingSchema = z.object({
   autoHyphenation: z.boolean().default(true),
   publisherFont: z.boolean().default(false),
   showPageNumbers: z.boolean().default(true),
-  matchSystemTheme: z.boolean().default(false),
+  matchSystemTheme: z.boolean().default(true),
   alignment: ReaderAlignmentSchema.default("left"),
   zenMode: z.boolean().default(false),
 });

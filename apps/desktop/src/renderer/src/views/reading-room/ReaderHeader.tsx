@@ -8,6 +8,7 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type {
+  AppearanceSettings,
   Book,
   Bookmark,
   Chapter,
@@ -44,10 +45,10 @@ export interface ReaderHeaderProps {
   livePageNumbers: Readonly<Record<string, number>> | null;
   pageNumbersMeasuring: boolean;
   formatting: ReaderFormatting;
+  appearance?: AppearanceSettings;
   onUpdateFormatting: (patch: PartialReaderFormatting) => void;
   onResetFormatting: () => void;
   customReaderThemeName: string | null | undefined;
-  onClearCustomReaderTheme: () => void;
   isFoliateBook: boolean;
   highlights: readonly Highlight[];
   notes: readonly Note[];
@@ -84,10 +85,10 @@ export function ReaderHeader({
   livePageNumbers,
   pageNumbersMeasuring,
   formatting,
+  appearance,
   onUpdateFormatting,
   onResetFormatting,
   customReaderThemeName,
-  onClearCustomReaderTheme,
   isFoliateBook,
   highlights,
   notes,
@@ -168,10 +169,10 @@ export function ReaderHeader({
               onOpenChange={onFormattingOpenChange}
               anchorRef={formattingAnchorRef}
               formatting={formatting}
+              appearance={appearance}
               onUpdateFormatting={onUpdateFormatting}
               onResetFormatting={onResetFormatting}
               customReaderThemeName={customReaderThemeName ?? null}
-              onClearCustomReaderTheme={onClearCustomReaderTheme}
             />
           </div>
           {isFoliateBook ? (

@@ -65,11 +65,11 @@ The configuration workspace for inference worker status, general preferences, Ap
 _Avoid_: Model Deck, Preferences panel
 
 **App Theme**:
-The visual appearance of Tranquility's windows and controls, either a built-in preset (`System`, `Light`, `Dark`) or a custom App Theme with a Standard, Light, or Dark base and curated color roles. Custom App Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom App Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
+The visual appearance of Tranquility's windows and controls. `Light` uses the Light Theme slot, `Dark` uses the Dark Theme slot, and `System` follows the macOS appearance between the two slots. Each slot resolves to a custom App Theme with a Standard, Light, or Dark base and curated color roles, or the built-in Default Light/Default Dark appearance. Custom App Themes can instead be used as one `Single Theme` forced override that applies in every Mode. Custom variants are adjectives, not separate nouns.
 _Avoid_: App skin, window skin, color catalog
 
 **Reader Theme**:
-The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `System`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom Reader Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom Reader Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
+The page colors used for the **Reading Room** reading surface and EPUB content. `Light` uses the Light Theme slot, `Dark` uses the Dark Theme slot, and `System` follows the macOS appearance between the two slots. Each slot resolves to a custom Reader Theme with a Standard, Light, or Dark base and curated page roles, or the built-in Paper/Obsidian default appearance. `Warm` is a built-in override, and custom Reader Themes can instead be used as one `Single Theme` forced override that applies in every Mode. Custom variants are adjectives, not separate nouns.
 _Avoid_: Page palette, book theme, reader skin
 
 **Dictation**:

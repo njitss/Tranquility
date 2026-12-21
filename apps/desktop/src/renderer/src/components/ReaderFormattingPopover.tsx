@@ -18,14 +18,15 @@ import {
   Text,
   cn,
   resolveReaderTheme,
+  useSystemPrefersDark,
 } from "@tranquility/design-system";
 import type {
+  AppearanceSettings,
   PartialReaderFormatting,
   ReaderAlignment,
   ReaderFontFamily,
   ReaderFormatting,
   ReaderMargins,
-  ReaderSurfaceTheme,
 } from "@tranquility/shared";
 import { type CSSProperties, type RefObject, useCallback, useId } from "react";
 
@@ -34,40 +35,13 @@ export interface ReaderFormattingPopoverProps {
   onOpenChange: (open: boolean) => void;
   anchorRef: RefObject<HTMLElement | null>;
   formatting: ReaderFormatting;
+  appearance?: AppearanceSettings;
   onUpdateFormatting: (patch: PartialReaderFormatting) => void;
   onResetFormatting: () => void;
   customReaderThemeName?: string | null;
-  onClearCustomReaderTheme?: () => void;
 }
 
-const SURFACE_THEME_VALUES: ReadonlyArray<{
-  value: ReaderSurfaceTheme;
-  label: string;
-}> = [
-  { value: "paper", label: "Paper" },
-  { value: "warm", label: "Warm" },
-  { value: "obsidian", label: "Obsidian" },
-];
-
-const SURFACE_THEME_OPTIONS: ReadonlyArray<{
-  value: ReaderSurfaceTheme;
-  label: string;
-  cardStyle: CSSProperties;
-}> = SURFACE_THEME_VALUES.map((option) => {
-  const colors = resolveReaderTheme({
-    formatting: { surfaceTheme: option.value, matchSystemTheme: false },
-    systemPrefersDark: false,
-  }).colors;
-  return {
-    ...option,
-    cardStyle: {
-      "--tq-swatch-bg": colors.pageBackground,
-      "--tq-swatch-fg": colors.pageText,
-      backgroundColor: "var(--tq-swatch-bg)",
-      color: "var(--tq-swatch-fg)",
-    } as CSSProperties,
-  };
-});
+type ReaderThemeCardValue = "light" | "warm" | "dark" | "system";
 
 const FONT_FAMILY_CYCLE: readonly ReaderFontFamily[] = ["gelasio", "commissioner", "red-hat-mono"];
 
@@ -109,12 +83,13 @@ export function ReaderFormattingPopover({
   onOpenChange,
   anchorRef,
   formatting,
+  appearance,
   onUpdateFormatting,
   onResetFormatting,
   customReaderThemeName = null,
-  onClearCustomReaderTheme,
 }: ReaderFormattingPopoverProps) {
   const themeGroupName = useId();
+  const systemPrefersDark = useSystemPrefersDark();
   const hasCustomTheme = Boolean(customReaderThemeName);
   const currentFontLabel = FONT_FAMILY_LABEL[formatting.fontFamily];
   const currentFontIndex = FONT_FAMILY_CYCLE.indexOf(formatting.fontFamily);
@@ -137,23 +112,80 @@ export function ReaderFormattingPopover({
     }
   };
 
-  const selectSurfaceTheme = (surfaceTheme: ReaderSurfaceTheme) => {
-    onUpdateFormatting({ surfaceTheme, matchSystemTheme: false });
-    if (hasCustomTheme) {
-      onClearCustomReaderTheme?.();
-    }
-  };
+  const warmOverride = !formatting.matchSystemTheme && formatting.surfaceTheme === "warm";
+  const activeThemeCard: ReaderThemeCardValue = warmOverride
+    ? "warm"
+    : formatting.matchSystemTheme
+      ? "system"
+      : formatting.surfaceTheme === "obsidian"
+        ? "dark"
+        : "light";
+  const lightPreview = resolveReaderTheme({
+    appearance,
+    formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+    systemPrefersDark: false,
+  });
+  const darkPreview = resolveReaderTheme({
+    appearance,
+    formatting: { surfaceTheme: "obsidian", matchSystemTheme: false },
+    systemPrefersDark: false,
+  });
+  const systemPreview = resolveReaderTheme({
+    appearance,
+    formatting: { surfaceTheme: "paper", matchSystemTheme: true },
+    systemPrefersDark,
+  });
+  const warmPreview = resolveReaderTheme({
+    formatting: { surfaceTheme: "warm", matchSystemTheme: false },
+    systemPrefersDark: false,
+  });
+  const themeCards: ReadonlyArray<{
+    value: ReaderThemeCardValue;
+    label: string;
+    customName: string | null;
+    colors: typeof lightPreview.colors;
+  }> = [
+    {
+      value: "light",
+      label: "Light",
+      customName: lightPreview.activeCustomTheme?.name ?? null,
+      colors: lightPreview.colors,
+    },
+    {
+      value: "warm",
+      label: "Warm",
+      customName: null,
+      colors: warmPreview.colors,
+    },
+    {
+      value: "dark",
+      label: "Dark",
+      customName: darkPreview.activeCustomTheme?.name ?? null,
+      colors: darkPreview.colors,
+    },
+    {
+      value: "system",
+      label: "System",
+      customName: systemPreview.activeCustomTheme?.name ?? null,
+      colors: systemPreview.colors,
+    },
+  ];
 
-  const selectMatchSystemTheme = () => {
-    onUpdateFormatting({ matchSystemTheme: true });
-    if (hasCustomTheme) {
-      onClearCustomReaderTheme?.();
+  const selectThemeCard = (value: ReaderThemeCardValue) => {
+    switch (value) {
+      case "light":
+        onUpdateFormatting({ surfaceTheme: "paper", matchSystemTheme: false });
+        return;
+      case "warm":
+        onUpdateFormatting({ surfaceTheme: "warm", matchSystemTheme: false });
+        return;
+      case "dark":
+        onUpdateFormatting({ surfaceTheme: "obsidian", matchSystemTheme: false });
+        return;
+      case "system":
+        onUpdateFormatting({ matchSystemTheme: true });
+        return;
     }
-  };
-
-  const clearCustomReaderTheme = () => {
-    onUpdateFormatting({ surfaceTheme: "paper", matchSystemTheme: false });
-    onClearCustomReaderTheme?.();
   };
 
   return (
@@ -183,33 +215,27 @@ export function ReaderFormattingPopover({
           <span className="font-label text-label-md font-medium text-on-surface truncate">
             {`Custom Reader Theme: ${customReaderThemeName}`}
           </span>
-          <Button
-            size="unstyled"
-            variant="utility"
-            type="button"
-            onClick={clearCustomReaderTheme}
-            className="font-label text-label-md font-semibold text-primary hover:underline shrink-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            Clear
-          </Button>
         </div>
       ) : null}
 
       <fieldset className="border-0 m-0 p-0">
         <legend className="sr-only">Reader themes</legend>
         <div role="radiogroup" aria-label="Reader themes" className="grid grid-cols-4 gap-1.5">
-          {SURFACE_THEME_OPTIONS.map((option) => {
-            const isSelected =
-              !hasCustomTheme &&
-              !formatting.matchSystemTheme &&
-              formatting.surfaceTheme === option.value;
+          {themeCards.map((card) => {
+            const isSelected = activeThemeCard === card.value;
+            const cardStyle = {
+              "--tq-swatch-bg": card.colors.pageBackground,
+              "--tq-swatch-fg": card.colors.pageText,
+              backgroundColor: "var(--tq-swatch-bg)",
+              color: "var(--tq-swatch-fg)",
+            } as CSSProperties;
             return (
               <label
-                key={option.value}
-                htmlFor={`reader-surface-theme-${option.value}`}
-                style={option.cardStyle}
+                key={card.value}
+                htmlFor={`reader-surface-theme-${card.value}`}
+                style={cardStyle}
                 className={cn(
-                  "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border transition-colors duration-state-change cursor-pointer",
+                  "relative min-w-0 flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border transition-colors duration-state-change cursor-pointer",
                   "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
                   isSelected
                     ? "border-2 border-primary"
@@ -217,46 +243,32 @@ export function ReaderFormattingPopover({
                 )}
               >
                 <Input
-                  id={`reader-surface-theme-${option.value}`}
+                  id={`reader-surface-theme-${card.value}`}
                   type="radio"
                   name={themeGroupName}
-                  value={option.value}
+                  value={card.value}
                   checked={isSelected}
                   aria-checked={isSelected}
-                  style={option.cardStyle}
-                  onChange={() => selectSurfaceTheme(option.value)}
+                  style={cardStyle}
+                  onChange={() => selectThemeCard(card.value)}
                   className="sr-only"
                 />
-                <span aria-hidden="true" className="font-body text-ui-md leading-none">
-                  Aa
-                </span>
-                <span className="font-label text-label-md font-medium">{option.label}</span>
+                {card.value === "system" ? (
+                  <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
+                ) : (
+                  <span aria-hidden="true" className="font-body text-ui-md leading-none">
+                    Aa
+                  </span>
+                )}
+                <span className="font-label text-label-md font-medium">{card.label}</span>
+                {card.customName ? (
+                  <span className="max-w-full truncate font-ui text-label-sm leading-none">
+                    {card.customName}
+                  </span>
+                ) : null}
               </label>
             );
           })}
-          <label
-            htmlFor="reader-surface-theme-match-system"
-            className={cn(
-              "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border bg-surface-container-low transition-colors duration-state-change cursor-pointer",
-              "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
-              !hasCustomTheme && formatting.matchSystemTheme
-                ? "border-2 border-primary"
-                : "border border-outline-variant hover:border-primary/60",
-            )}
-          >
-            <Input
-              id="reader-surface-theme-match-system"
-              type="radio"
-              name={themeGroupName}
-              value="match-system"
-              checked={!hasCustomTheme && formatting.matchSystemTheme}
-              aria-checked={!hasCustomTheme && formatting.matchSystemTheme}
-              onChange={selectMatchSystemTheme}
-              className="sr-only"
-            />
-            <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
-            <span className="font-label text-label-md font-medium whitespace-nowrap">System</span>
-          </label>
         </div>
       </fieldset>
 

@@ -70,8 +70,11 @@ describe("appearance settings basics", () => {
     expect(select.tagName).toBe("SELECT");
     expect(
       Array.from(select.querySelectorAll("option")).map((option) => option.textContent),
-    ).toEqual(["Light", "Dark", "System", "Custom"]);
+    ).toEqual(["Light", "Dark", "System"]);
     expect(select).toHaveValue("system");
+    expect(
+      within(appSubsection).queryByTestId("app-custom-theme-controls"),
+    ).not.toBeInTheDocument();
 
     const brushButton = within(appSubsection).getByRole("button", { name: "Edit App Theme" });
     expect(brushButton).toHaveAttribute("title", "Edit App Theme");
@@ -82,7 +85,7 @@ describe("appearance settings basics", () => {
     ).toBeInTheDocument();
   });
 
-  it("maps built-in select values to general.theme presets and clears active custom App Theme", () => {
+  it("maps select values to general.theme presets without clearing a Single Theme override", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     settings.general.theme = "system";
     settings.appearance.appTheme = {
@@ -100,26 +103,26 @@ describe("appearance settings basics", () => {
 
     fireEvent.change(screen.getByLabelText("App Appearance"), { target: { value: "light" } });
 
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      general: { theme: "light" },
-      appearance: {
-        appTheme: {
-          activeCustomThemeId: null,
-          customThemes: settings.appearance.appTheme.customThemes,
-        },
-      },
-    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { theme: "light" } });
     expect(screen.getByLabelText("App Appearance")).toHaveValue("light");
+    expect(screen.getByLabelText("Custom Theme")).toHaveValue("theme-app-1");
+    expect(screen.getByTestId("app-single-theme-override-note")).toHaveTextContent(
+      "Single Theme overrides Light, Dark, and System.",
+    );
 
     fireEvent.change(screen.getByLabelText("App Appearance"), { target: { value: "dark" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({ general: { theme: "dark" } });
     expect(screen.getByLabelText("App Appearance")).toHaveValue("dark");
+    expect(screen.getByLabelText("Custom Theme")).toHaveValue("theme-app-1");
+
+    fireEvent.change(screen.getByLabelText("App Appearance"), { target: { value: "custom" } });
+    expect(onUpdateSettings).toHaveBeenCalledTimes(2);
   });
 
-  it("selecting Custom activates the selected saved custom App Theme", () => {
+  it("keeps the custom App Theme editor visible in every Mode and changes the selected Single Theme without resetting Mode", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     settings.appearance.appTheme = {
-      activeCustomThemeId: null,
+      activeCustomThemeId: "theme-app-1",
       customThemes: [
         { id: "theme-app-1", name: "Cozy Evening", baseMode: "standard", colors: {} },
         { id: "theme-app-2", name: "Forest", baseMode: "dark", colors: {} },
@@ -127,17 +130,21 @@ describe("appearance settings basics", () => {
     };
     const { onUpdateSettings } = renderSettings(settings);
 
-    fireEvent.change(screen.getByLabelText("App Appearance"), { target: { value: "custom" } });
+    expect(screen.getByLabelText("App Appearance")).toHaveValue("system");
+    expect(screen.getByTestId("app-custom-theme-controls")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Custom Theme"), {
+      target: { value: "theme-app-2" },
+    });
 
     expect(onUpdateSettings).toHaveBeenCalledWith({
       appearance: {
         appTheme: {
-          activeCustomThemeId: "theme-app-1",
+          activeCustomThemeId: "theme-app-2",
           customThemes: settings.appearance.appTheme.customThemes,
         },
       },
     });
-    expect(screen.getByLabelText("App Appearance")).toHaveValue("custom");
+    expect(screen.getByLabelText("App Appearance")).toHaveValue("system");
     expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
   });
 
@@ -162,13 +169,14 @@ describe("appearance settings basics", () => {
     expect(brushButton).toHaveFocus();
   });
 
-  it("opens the creation flow when selecting Custom with no saved App Themes and makes no changes on Cancel", () => {
+  it("hides the Theme Mode editor when no custom App Themes exist and starts creation from the brush modal", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const { onUpdateSettings } = renderSettings(settings);
 
-    fireEvent.change(screen.getByLabelText("App Appearance"), { target: { value: "custom" } });
-
+    expect(screen.queryByTestId("app-custom-theme-controls")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit App Theme" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Theme" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "New Theme" }));
     const createInput = within(dialog).getByPlaceholderText("Theme name");
     expect(createInput).toHaveFocus();
     expect(createInput).toHaveAttribute("aria-label", "New App Theme name");

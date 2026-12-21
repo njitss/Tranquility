@@ -109,6 +109,7 @@ export {
   MicOff,
   Minimize2,
   Minus,
+  Monitor,
   Moon,
   MoreHorizontal,
   Network,

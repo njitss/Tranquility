@@ -128,7 +128,7 @@ describe("Library domain schemas", () => {
       autoHyphenation: true,
       publisherFont: false,
       showPageNumbers: true,
-      matchSystemTheme: false,
+      matchSystemTheme: true,
       alignment: "left",
       zenMode: false,
     });
