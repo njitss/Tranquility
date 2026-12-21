@@ -337,13 +337,8 @@ async function bootstrapApplication(): Promise<void> {
     }
   };
   const handleSyncLibraryChanged = (): void => {
-    try {
-      customVoiceStore.reconcileProjections();
-    } catch {
-      // Projection materialization is derived state; sync must keep the merged Library data.
-    }
+    void appController.handleSyncedCustomVoiceChanges().catch(() => undefined);
     broadcastLibraryChanged();
-    void appController.refreshWorker().catch(() => undefined);
   };
   const createSyncTransport = createProviderSyncTransportFactory({
     userDataDir: runtime.userDataDir,

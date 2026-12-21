@@ -432,6 +432,55 @@ describe("CustomVoiceStore", () => {
     expect(store.list()).toEqual([]);
   });
 
+  it("reconciles synced tombstones idempotently even when local projection or blob cleanup fails", async () => {
+    const { store, repo, blobStore, voicesDir } = await openStore();
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
+    const created = store.create({
+      name: "Remote Tombstone",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    const records = repo.exportSyncRecords();
+    const voice = records.voices.find((record) => record.id === created.id);
+    if (!voice) {
+      throw new Error("Expected the created Custom Voice to be exported.");
+    }
+    const tombstoneAt = new Date(Date.parse(voice.updatedAt) + 1000).toISOString();
+    expect(
+      repo.writeSyncMerge({
+        ...records,
+        voices: [
+          {
+            ...voice,
+            updatedAt: tombstoneAt,
+            deletedAt: tombstoneAt,
+            deviceId: "remote-device",
+          },
+        ],
+      }),
+    ).toBe(true);
+    const projectionDir = join(voicesDir, created.id);
+    expect(existsSync(projectionDir)).toBe(true);
+
+    chmodSync(voicesDir, 0o500);
+    chmodSync(blobStore.voicesDir, 0o500);
+    try {
+      expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [created.id] });
+    } finally {
+      chmodSync(voicesDir, 0o700);
+      chmodSync(blobStore.voicesDir, 0o700);
+    }
+    expect(existsSync(projectionDir)).toBe(true);
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+
+    expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [created.id] });
+    expect(existsSync(projectionDir)).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+    expect(store.list()).toEqual([]);
+  });
+
   it("backfills legacy bundles into SQLite and blobs idempotently, normalizes provenance, and skips malformed entries", async () => {
     const { repo, userDataDir, blobStore } = await openRepository();
     const voicesDir = join(userDataDir, "voices");
