@@ -1813,6 +1813,7 @@ describe("AppShell", () => {
         name: "Top level drop target",
       });
       expect(topLevelTarget).toHaveTextContent("Top level");
+      expect(topLevelTarget).toHaveClass("absolute");
       const rootList = within(nav).getByRole("list", { name: "Collections" });
       expect(
         topLevelTarget.compareDocumentPosition(rootList) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -4938,10 +4939,12 @@ describe("AppShell", () => {
       const targetRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
       const dataTransfer = createDragDataTransfer();
       fireEvent.dragStart(unselectedCard, { dataTransfer });
-      expect(
-        screen.queryByRole("toolbar", { name: "Book selection actions" }),
-      ).not.toBeInTheDocument();
       expect(screen.getByRole("status", { name: "Dragging 1 book" })).toHaveTextContent("1 book");
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("toolbar", { name: "Book selection actions" }),
+        ).not.toBeInTheDocument();
+      });
       expect(dispatchDragOver(targetRow, dataTransfer).defaultPrevented).toBe(true);
       fireEvent.drop(targetRow, { dataTransfer });
       fireEvent.dragEnd(unselectedCard, { dataTransfer });

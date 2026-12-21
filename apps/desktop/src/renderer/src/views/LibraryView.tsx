@@ -756,8 +756,16 @@ export function LibraryView({
       }
       const fromSelection = selectedBookIds.has(book.id);
       const draggedBookIds = fromSelection ? selectedBooks.map((entry) => entry.id) : [book.id];
-      if (!fromSelection) {
-        clearBookSelection();
+      if (!fromSelection && selectedBookIds.size > 0) {
+        // Clearing selection unmounts the selection bar above the grid/list.
+        // Defer that layout shift until after native dragstart so the browser
+        // keeps the drag session alive.
+        const clearAfterDragStart = () => clearBookSelection();
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(clearAfterDragStart);
+        } else {
+          window.setTimeout(clearAfterDragStart, 0);
+        }
       }
       setBookDragNotice({ count: draggedBookIds.length, fromSelection });
       const dataTransfer = event.dataTransfer;

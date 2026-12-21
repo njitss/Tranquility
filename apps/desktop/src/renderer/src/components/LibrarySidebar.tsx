@@ -802,20 +802,52 @@ export function LibrarySidebar({
                 </Button>
 
                 <div className="pt-gutter-xs flex flex-col gap-0.5">
-                  <div className="px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs">
-                    <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                      Collections
-                    </span>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      aria-label="New collection"
-                      onClick={() => openCreationForm(null)}
-                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  <div className="relative">
+                    <div
+                      className={cn(
+                        "px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs",
+                        draggingCollectionId && "invisible",
+                      )}
                     >
-                      <Icon icon={Plus} size="sm" />
-                    </IconButton>
+                      <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                        Collections
+                      </span>
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label="New collection"
+                        onClick={() => openCreationForm(null)}
+                        className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <Icon icon={Plus} size="sm" />
+                      </IconButton>
+                    </div>
+
+                    {draggingCollectionId ? (
+                      <fieldset
+                        aria-label="Top level drop target"
+                        data-drop-target={topLevelDropState ?? undefined}
+                        onDragOver={handleTopLevelDragOver}
+                        onDragLeave={handleTopLevelDragLeave}
+                        onDrop={handleTopLevelDrop}
+                        className={cn(
+                          "absolute inset-x-0 top-0 z-10 m-0 min-w-0 px-gutter-sm py-1 rounded-sm border border-dashed flex items-center gap-gutter-sm font-label text-label-md transition-colors duration-state-change",
+                          topLevelDropState === "valid"
+                            ? "border-primary bg-primary/10 text-on-surface"
+                            : topLevelDropState === "invalid"
+                              ? "border-error/50 bg-error-container/40 text-on-surface-variant"
+                              : "border-outline-variant text-on-surface-variant",
+                        )}
+                      >
+                        <Icon
+                          icon={Folder}
+                          size="xs"
+                          className={topLevelDropState === "valid" ? "text-primary" : undefined}
+                        />
+                        <span className="truncate">Top level</span>
+                      </fieldset>
+                    ) : null}
                   </div>
 
                   {collections.length === 0 && !creatingCollection ? (
@@ -833,31 +865,6 @@ export function LibrarySidebar({
                         Add
                       </Button>
                     </div>
-                  ) : null}
-
-                  {draggingCollectionId ? (
-                    <fieldset
-                      aria-label="Top level drop target"
-                      data-drop-target={topLevelDropState ?? undefined}
-                      onDragOver={handleTopLevelDragOver}
-                      onDragLeave={handleTopLevelDragLeave}
-                      onDrop={handleTopLevelDrop}
-                      className={cn(
-                        "m-0 min-w-0 px-gutter-sm py-1 rounded-sm border border-dashed flex items-center gap-gutter-sm font-label text-label-md transition-colors duration-state-change",
-                        topLevelDropState === "valid"
-                          ? "border-primary bg-primary/10 text-on-surface"
-                          : topLevelDropState === "invalid"
-                            ? "border-error/50 bg-error-container/40 text-on-surface-variant"
-                            : "border-outline-variant text-on-surface-variant",
-                      )}
-                    >
-                      <Icon
-                        icon={Folder}
-                        size="xs"
-                        className={topLevelDropState === "valid" ? "text-primary" : undefined}
-                      />
-                      <span className="truncate">Top level</span>
-                    </fieldset>
                   ) : null}
 
                   {collectionTree.length > 0 ? (
