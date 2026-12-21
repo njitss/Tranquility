@@ -73,6 +73,7 @@ export {
   ChevronRight,
   ChevronUp,
   CircleCheck,
+  CirclePlus,
   Clock,
   CloudCheck,
   CloudSync,

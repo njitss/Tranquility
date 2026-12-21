@@ -81,30 +81,29 @@ describe("HomeView", () => {
 
     const { props } = renderHomeView({ continueBook: book });
     const libraryGroup = screen.getByTestId("home-library-pill-group");
-    expect(libraryGroup).toHaveClass("group");
+    expect(libraryGroup).toHaveClass("group/library", "relative", "inline-flex", "flex-col");
 
     const card = screen.getByRole("button", {
       name: "Continue reading Lanterns at Dusk by Clara Vance, 20% complete",
     });
     expect(card).toBeEnabled();
     expect(card.parentElement).toHaveClass(
-      "invisible",
       "opacity-0",
       "pointer-events-none",
-      "group-hover:visible",
-      "group-hover:opacity-100",
-      "group-hover:pointer-events-auto",
-      "group-focus-within:visible",
-      "group-focus-within:opacity-100",
-      "group-focus-within:pointer-events-auto",
+      "translate-y-1",
+      "group-hover/library:opacity-100",
+      "group-hover/library:pointer-events-auto",
+      "group-hover/library:translate-y-0",
+      "group-focus-within/library:opacity-100",
+      "group-focus-within/library:pointer-events-auto",
+      "group-focus-within/library:translate-y-0",
     );
-    expect(card.parentElement).toHaveClass("duration-surface-enter", "ease-surface-enter");
+    expect(card.parentElement).toHaveClass("duration-state-change", "ease-state-change");
 
     expect(within(card).getByText("Continue Reading")).toBeInTheDocument();
     expect(within(card).getByText("20%")).toBeInTheDocument();
     expect(within(card).getByText("Lanterns at Dusk")).toBeInTheDocument();
-    expect(within(card).getByText("Clara Vance")).toBeInTheDocument();
-    expect(within(card).getByText("II. Quiet Corners · p. 12 of 60")).toBeInTheDocument();
+    expect(within(card).getByText("Clara Vance · II. Quiet Corners")).toBeInTheDocument();
 
     fireEvent.click(card);
     expect(props.onOpenBook).toHaveBeenCalledWith("book-sample-1");

@@ -1,16 +1,11 @@
 import { ArrowRight, Button, Icon, Text } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
+import { formatHoverCardMetadata } from "../../lib/continue-reading.js";
 import { COVER_TONE_STYLES } from "../library/coverTones.js";
 
 export interface ContinueReadingHoverCardProps {
   book: Book;
   onResume: (bookId: string) => void;
-}
-
-function formatChapterMetadata(book: Book): string {
-  const chapter = book.chapters.find((item) => item.id === book.currentChapterId);
-  const pageReadout = `p. ${book.currentPage} of ${book.totalPages}`;
-  return chapter ? `${chapter.title} · ${pageReadout}` : pageReadout;
 }
 
 function clampProgressPercent(value: number): number {
@@ -27,7 +22,7 @@ function clampProgressPercent(value: number): number {
 export function ContinueReadingHoverCard({ book, onResume }: ContinueReadingHoverCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const progressPercent = clampProgressPercent(book.progressPercent);
-  const chapterMetadata = formatChapterMetadata(book);
+  const metadata = formatHoverCardMetadata(book);
 
   return (
     <Button
@@ -35,59 +30,59 @@ export function ContinueReadingHoverCard({ book, onResume }: ContinueReadingHove
       size="unstyled"
       onClick={() => onResume(book.id)}
       aria-label={`Continue reading ${book.title} by ${book.author}, ${progressPercent}% complete`}
-      className="tq-glass group/card relative flex w-full items-stretch justify-start gap-gutter-sm overflow-hidden rounded-lg border border-outline-variant/70 p-gutter-sm pr-gutter-md text-left font-ui shadow-glass"
+      className="group/card flex w-full flex-col items-stretch justify-start gap-0 overflow-hidden rounded-card border border-outline-variant/85 bg-surface-card p-0 text-left font-ui shadow-card transition-colors duration-state-change ease-state-change hover:border-primary/60 active:scale-100"
     >
-      <span
-        aria-hidden="true"
-        style={{ backgroundColor: tone.background, color: tone.foreground }}
-        className="relative flex h-(--tq-layout-home-hover-card-spine-height) w-(--tq-layout-home-hover-card-spine-width) shrink-0 items-center justify-center overflow-hidden rounded-sm shadow-card"
-      >
-        <span className="absolute inset-y-0 left-0 w-1 bg-current opacity-20" />
-        <span className="flex w-1/2 flex-col gap-1 opacity-75">
-          <span className="h-0.5 w-full rounded-full bg-current" />
-          <span className="h-0.5 w-2/3 rounded-full bg-current" />
+      <span className="flex items-center gap-3 px-3.5 py-3">
+        <span
+          aria-hidden="true"
+          style={{ backgroundColor: tone.background, color: tone.foreground }}
+          className="flex h-(--tq-layout-home-hover-card-spine-height) w-(--tq-layout-home-hover-card-spine-width) shrink-0 flex-col justify-between rounded-sm border border-outline-variant/40 p-1 shadow-card"
+        >
+          <span className="h-0.5 w-2.5 rounded-full bg-current opacity-75" />
+          <span className="flex flex-col gap-0.5">
+            <span className="h-0.5 w-full rounded-full bg-current opacity-90" />
+            <span className="h-0.5 w-2/3 rounded-full bg-current opacity-70" />
+          </span>
         </span>
-      </span>
 
-      <span className="flex min-w-0 flex-1 flex-col gap-gutter-xs">
-        <span className="flex min-w-0 items-center justify-between gap-gutter-sm">
-          <Text as="span" variant="label-sm" tone="primary" className="truncate">
-            Continue Reading
-          </Text>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center justify-between gap-2">
+            <Text
+              as="span"
+              variant="label-sm"
+              tone="primary"
+              className="font-semibold tracking-wider"
+            >
+              Continue Reading
+            </Text>
+            <Text as="span" variant="mono-sm" className="text-on-surface-variant">
+              {progressPercent}%
+            </Text>
+          </span>
           <Text
             as="span"
-            variant="mono-sm"
-            className="shrink-0 leading-none text-on-surface-variant"
+            variant="ui-md"
+            className="truncate font-headline leading-snug font-semibold text-on-surface"
           >
-            {progressPercent}%
+            {book.title}
+          </Text>
+          <Text as="span" variant="ui-sm" tone="muted" className="truncate leading-tight">
+            {metadata}
           </Text>
         </span>
-        <Text as="span" variant="title-md" className="truncate font-headline text-on-surface">
-          {book.title}
-        </Text>
-        <Text as="span" variant="ui-sm" tone="muted" className="truncate">
-          {book.author}
-        </Text>
-        <Text as="span" variant="mono-sm" tone="muted" className="truncate">
-          {chapterMetadata}
-        </Text>
-      </span>
 
-      <span
-        aria-hidden="true"
-        className="inline-flex shrink-0 items-center justify-center self-center rounded-full border border-outline-variant/60 p-gutter-xs text-on-surface-variant transition-[transform,color] duration-state-change ease-state-change group-hover/card:translate-x-0.5 group-hover/card:text-primary"
-      >
-        <Icon icon={ArrowRight} size="sm" />
-      </span>
-
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-(--tq-layout-home-hover-card-progress-height) overflow-hidden bg-surface-container-high"
-      >
-        <span
-          className="block h-full rounded-full bg-primary"
-          style={{ width: `${progressPercent}%` }}
+        <Icon
+          icon={ArrowRight}
+          size="sm"
+          className="shrink-0 text-on-surface-variant/70 transition-[transform,color] duration-state-change ease-state-change group-hover/card:translate-x-0.5 group-hover/card:text-primary"
         />
+      </span>
+
+      <span
+        aria-hidden="true"
+        className="block h-(--tq-layout-home-hover-card-progress-height) w-full bg-surface-container-high"
+      >
+        <span className="block h-full bg-primary" style={{ width: `${progressPercent}%` }} />
       </span>
     </Button>
   );

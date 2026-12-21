@@ -12,8 +12,9 @@ export interface HomeViewProps {
 }
 
 /**
- * Default Home screen: layered wireframe cloth hero, editorial title, space navigation pills,
- * and an interactive ink constellation field filling the lower section.
+ * Default Home screen mirroring the Tranquility V13 centerpiece: a large 4:3 layered cloth hero
+ * vertically centered above the serif title, subtitle, and glass pill entries, with the ink
+ * constellation field filling the lower 475px behind the composition.
  */
 export function HomeView({
   continueBook,
@@ -24,30 +25,29 @@ export function HomeView({
   return (
     <section
       aria-labelledby="home-title"
-      className="relative flex min-h-full flex-col overflow-hidden bg-background"
+      className="relative flex min-h-full flex-col justify-between overflow-hidden px-gutter-xl py-gutter-lg"
     >
-      <div className="relative z-10 flex flex-col items-center px-gutter-lg pt-(--tq-layout-home-top-padding) pb-(--tq-layout-home-pills-bottom-gap) text-center">
-        <div className="h-(--tq-layout-home-hero-height) w-(--tq-layout-home-hero-width) max-w-full">
-          <ClothWireframeHero />
-        </div>
-        <div className="mt-(--tq-layout-home-hero-header-gap)">
+      <InkConstellationField />
+
+      <div aria-hidden="true" className="relative z-10" />
+
+      <div className="relative z-10 mx-auto flex w-full max-w-(--tq-layout-home-center-max-width) flex-col items-center gap-gutter-lg py-gutter-sm">
+        <div className="flex w-full flex-col items-center gap-gutter-md">
+          <div className="flex aspect-[4/3] w-full max-w-(--tq-layout-home-hero-max-width) items-center justify-center">
+            <ClothWireframeHero />
+          </div>
           <HomeHeader />
         </div>
-        <div className="mt-(--tq-layout-home-pills-gap)">
-          <SpaceNavPills
-            continueBook={continueBook}
-            onOpenLibrary={onOpenLibrary}
-            onOpenVoiceDesign={onOpenVoiceDesign}
-            onOpenBook={onOpenBook}
-          />
-        </div>
+
+        <SpaceNavPills
+          continueBook={continueBook}
+          onOpenLibrary={onOpenLibrary}
+          onOpenVoiceDesign={onOpenVoiceDesign}
+          onOpenBook={onOpenBook}
+        />
       </div>
 
-      <div className="relative z-0 min-h-(--tq-layout-home-ink-min-height) w-full flex-1">
-        <div className="absolute inset-0">
-          <InkConstellationField />
-        </div>
-      </div>
+      <footer aria-hidden="true" className="relative z-10 h-4 w-full" />
     </section>
   );
 }

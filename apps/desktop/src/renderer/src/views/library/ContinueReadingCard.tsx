@@ -1,17 +1,12 @@
 import { BookOpen, Button, Card, Icon, ProgressBar, cn } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
+import { formatChapterProgress } from "../../lib/continue-reading.js";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, getBookCoverUrl } from "./coverTones.js";
 
 export interface ContinueReadingCardProps {
   book: Book;
   onResume: (bookId: string) => void;
-}
-
-function formatChapterProgress(book: Book): string {
-  const chapter = book.chapters.find((item) => item.id === book.currentChapterId);
-  const pageReadout = `p. ${book.currentPage} of ${book.totalPages}`;
-  return chapter ? `${chapter.title} · ${pageReadout}` : pageReadout;
 }
 
 /**

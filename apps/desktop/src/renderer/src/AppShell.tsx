@@ -600,7 +600,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
           <main
             className={
               route === "home"
-                ? "flex-1 min-w-0 h-full pt-(--tq-layout-window-titlebar-height) overflow-y-auto"
+                ? "flex-1 min-w-0 h-full overflow-y-auto"
                 : "flex-1 min-w-0 h-full px-gutter-lg pt-(--tq-layout-window-titlebar-height) pb-gutter-lg overflow-y-auto"
             }
           >

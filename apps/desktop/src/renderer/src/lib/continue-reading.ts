@@ -20,3 +20,14 @@ export function pickContinueReadingBook(books: readonly Book[]): Book | null {
   }
   return latest;
 }
+
+export function formatChapterProgress(book: Book): string {
+  const chapter = book.chapters.find((item) => item.id === book.currentChapterId);
+  const pageReadout = `p. ${book.currentPage} of ${book.totalPages}`;
+  return chapter ? `${chapter.title} · ${pageReadout}` : pageReadout;
+}
+
+export function formatHoverCardMetadata(book: Book): string {
+  const chapter = book.chapters.find((item) => item.id === book.currentChapterId);
+  return chapter ? `${book.author} · ${chapter.title}` : book.author;
+}

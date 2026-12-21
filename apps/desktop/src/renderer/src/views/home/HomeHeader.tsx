@@ -5,11 +5,11 @@ import { Text } from "@tranquility/design-system";
  */
 export function HomeHeader() {
   return (
-    <header className="flex flex-col items-center gap-(--tq-layout-home-header-gap) text-center">
-      <Text as="h1" id="home-title" variant="display-lg" className="tq-home-title text-balance">
+    <header className="flex flex-col items-center gap-gutter-xs text-center">
+      <Text as="h1" id="home-title" variant="headline-lg" className="text-balance">
         Tranquility
       </Text>
-      <Text as="p" variant="ui-md" tone="muted" className="tq-home-subtitle">
+      <Text as="p" variant="ui-md" tone="muted">
         Select a space to begin
       </Text>
     </header>

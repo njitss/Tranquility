@@ -223,92 +223,94 @@
       }
     },
     "home": {
-      "top-padding": {
-        "$value": "clamp(0.75rem, 3vh, 2.25rem)"
+      "center-max-width": {
+        "$value": "48.75rem"
       },
-      "hero-width": {
-        "$value": "clamp(17rem, 44vw, 34rem)"
-      },
-      "hero-height": {
-        "$value": "clamp(7.5rem, 25vh, 15.5rem)"
+      "hero-max-width": {
+        "$value": "37.5rem"
       },
       "hero-line-width": {
-        "$value": "0.0625rem"
+        "$value": "0.75"
       },
       "hero-line-opacity": {
-        "$value": "0.42"
+        "$value": "0.35"
       },
-      "hero-header-gap": {
-        "$value": "clamp(0.25rem, 1.2vh, 0.875rem)"
-      },
-      "header-gap": {
-        "$value": "clamp(0.25rem, 0.8vh, 0.625rem)"
-      },
-      "pills-gap": {
-        "$value": "clamp(0.75rem, 1.8vh, 1.5rem)"
-      },
-      "pills-bottom-gap": {
-        "$value": "clamp(1rem, 3vh, 2.5rem)"
-      },
-      "title-size": {
-        "$value": "clamp(2.25rem, 4.4vw, 3.75rem)"
-      },
-      "title-line-height": {
-        "$value": "1.08"
-      },
-      "title-tracking": {
-        "$value": "0.01em"
-      },
-      "subtitle-size": {
-        "$value": "clamp(0.875rem, 1.15vw, 1.0625rem)"
-      },
-      "subtitle-tracking": {
-        "$value": "0.02em"
+      "dot-field-height": {
+        "$value": "29.6875rem"
       },
       "hover-card-width": {
-        "$value": "min(22rem, calc(100vw - 4rem))"
+        "$value": "18.75rem"
       },
       "hover-card-spine-width": {
-        "$value": "1.625rem"
+        "$value": "2rem"
       },
       "hover-card-spine-height": {
-        "$value": "4.25rem"
+        "$value": "2.75rem"
       },
       "hover-card-progress-height": {
         "$value": "0.125rem"
       },
-      "ink-min-height": {
-        "$value": "clamp(9rem, 30vh, 22rem)"
+      "ink-reference-width": {
+        "$value": "76rem"
       },
-      "ink-cell-size": {
-        "$value": "8rem"
+      "ink-dot-min-radius": {
+        "$value": "0.04875rem"
       },
-      "ink-dot-radius": {
-        "$value": "0.105rem"
+      "ink-dot-max-radius": {
+        "$value": "0.07rem"
       },
-      "ink-dot-active-radius": {
-        "$value": "0.15rem"
+      "ink-thread-width": {
+        "$value": "0.034375rem"
       },
-      "ink-edge-width": {
-        "$value": "0.0625rem"
-      },
-      "ink-edge-active-width": {
-        "$value": "0.11rem"
+      "ink-thread-distance": {
+        "$value": "5.9375rem"
       },
       "ink-hover-radius": {
-        "$value": "8rem"
+        "$value": "9.375rem"
       },
-      "ink-anchor-offset-x": {
-        "$value": "2.25rem"
+      "ink-drift-x": {
+        "$value": "0.3125rem"
       },
-      "ink-anchor-offset-y": {
-        "$value": "2rem"
+      "ink-drift-y": {
+        "$value": "0.25rem"
       },
-      "ink-anchor-width": {
-        "$value": "3.75rem"
+      "ink-hover-top-slack": {
+        "$value": "2.5rem"
       },
-      "ink-anchor-height": {
-        "$value": "3.1rem"
+      "ink-hover-bottom-slack": {
+        "$value": "1.25rem"
+      },
+      "ink-anchor": {
+        "a-x": {
+          "$value": "2.736rem"
+        },
+        "a-y": {
+          "$value": "21.078125rem"
+        },
+        "b-x": {
+          "$value": "6.536rem"
+        },
+        "b-y": {
+          "$value": "21.375rem"
+        },
+        "c-x": {
+          "$value": "4.56rem"
+        },
+        "c-y": {
+          "$value": "24.640625rem"
+        },
+        "d-x": {
+          "$value": "10.032rem"
+        },
+        "d-y": {
+          "$value": "21.078125rem"
+        },
+        "e-x": {
+          "$value": "4.256rem"
+        },
+        "e-y": {
+          "$value": "28.203125rem"
+        }
       }
     },
     "voice-design": {
