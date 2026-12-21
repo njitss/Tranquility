@@ -104,6 +104,7 @@ const makeArchiveCollection = (
   id,
   name: `Archive Collection ${id}`,
   parentId: null,
+  icon: null,
   createdAt: "2026-11-04T10:00:00.000Z",
   updatedAt: "2026-11-05T10:00:00.000Z",
   deletedAt: null,
@@ -287,7 +288,9 @@ describe("SQLite Library restore transaction", () => {
           }),
         ],
         collections: [
-          makeArchiveCollection("col-archive"),
+          makeArchiveCollection("col-archive", {
+            icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
+          }),
           makeArchiveCollection("col-archive-tombstone", {
             deletedAt: "2026-11-06T00:00:00.000Z",
           }),
@@ -358,6 +361,7 @@ describe("SQLite Library restore transaction", () => {
     const archiveCollection = byId(records.collections, "col-archive");
     expect(archiveCollection).toMatchObject({
       name: "Archive Collection col-archive",
+      icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
       createdAt: "2026-11-04T10:00:00.000Z",
       deletedAt: null,
       deviceId: repo.deviceId,
@@ -1157,7 +1161,7 @@ describe("SQLite Library restore transaction", () => {
     repos.push(repo);
     const deleteSpy = vi
       .spyOn(blobStore, "deleteIfUnreferenced")
-      .mockImplementation((kind, sha256, isReferenced, ext) => {
+      .mockImplementation((kind, sha256, _isReferenced, _ext) => {
         if (sha256 === oldSha) {
           throw new Error("old blob delete failed");
         }

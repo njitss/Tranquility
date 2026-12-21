@@ -501,61 +501,68 @@ describe("InferenceWorkerClient", () => {
   });
 
   it("handles malformed SSE frames, SSE error responses, and reconnects until unsubscribed", async () => {
-    const encoder = new TextEncoder();
-    const validEvent = {
-      type: "model_state",
-      kind: "tts",
-      provider_id: "p",
-      model_id: "m",
-      state: "ready",
-      error_message: null,
-    };
-    const ssePayload = [
-      ": comment\n\n",
-      "data: \n\n",
-      "data: not-json\n\n",
-      `data: ${JSON.stringify(validEvent)}\n\n`,
-    ].join("");
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(encoder.encode(ssePayload));
-              controller.close();
-            },
-          }),
-          { status: 200, headers: { "Content-Type": "text/event-stream" } },
-        ),
-      )
-      .mockResolvedValueOnce(new Response("upstream down", { status: 500 }))
-      .mockImplementation(
-        async () =>
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      const validEvent = {
+        type: "model_state",
+        kind: "tts",
+        provider_id: "p",
+        model_id: "m",
+        state: "ready",
+        error_message: null,
+      };
+      const ssePayload = [
+        ": comment\n\n",
+        "data: \n\n",
+        "data: not-json\n\n",
+        `data: ${JSON.stringify(validEvent)}\n\n`,
+      ].join("");
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
           new Response(
             new ReadableStream({
               start(controller) {
+                controller.enqueue(encoder.encode(ssePayload));
                 controller.close();
               },
             }),
-            { status: 200 },
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
           ),
-      );
-    const client = new InferenceWorkerClient("http://127.0.0.1:8765", "sse-edge", {
-      fetchFn: fetchMock,
-      reconnectBaseDelayMs: 1,
-      reconnectMaxDelayMs: 5,
-    });
-    const seen: ModelEvent[] = [];
-    const unsubscribe = client.subscribeToModelEvents((event) => seen.push(event));
+        )
+        .mockResolvedValueOnce(new Response("upstream down", { status: 500 }))
+        .mockImplementation(
+          async () =>
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.close();
+                },
+              }),
+              { status: 200 },
+            ),
+        );
+      const client = new InferenceWorkerClient("http://127.0.0.1:8765", "sse-edge", {
+        fetchFn: fetchMock,
+        reconnectBaseDelayMs: 1,
+        reconnectMaxDelayMs: 5,
+      });
+      const seen: ModelEvent[] = [];
+      const unsubscribe = client.subscribeToModelEvents((event) => seen.push(event));
 
-    await vi.waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0]?.type).toBe("model_state");
-    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
-    unsubscribe();
-    client.close();
-    const callsAfterClose = fetchMock.mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(fetchMock.mock.calls.length).toBe(callsAfterClose);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.type).toBe("model_state");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+      unsubscribe();
+      client.close();
+      const callsAfterClose = fetchMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(25);
+      expect(fetchMock.mock.calls.length).toBe(callsAfterClose);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

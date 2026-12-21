@@ -244,7 +244,9 @@ describe("OverlayPill & OverlayApp", () => {
     const subtitle = screen.getByTestId("overlay-subtitle");
     expect(subtitle).toHaveTextContent("It was the best of times, it was the worst of times.");
     expect(subtitle).toHaveClass("truncate");
-    expect(screen.getByTestId("overlay-pill")).toHaveClass("max-w-[368px]");
+    expect(screen.getByTestId("overlay-pill")).toHaveClass(
+      "max-w-(--tq-layout-overlay-pill-max-width)",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
     expect(onPause).toHaveBeenCalledTimes(1);

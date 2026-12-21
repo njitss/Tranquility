@@ -1,17 +1,12 @@
 import { BookOpen, Button, Card, Icon, ProgressBar, cn } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
+import { formatChapterProgress } from "../../lib/continue-reading.js";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, getBookCoverUrl } from "./coverTones.js";
 
 export interface ContinueReadingCardProps {
   book: Book;
   onResume: (bookId: string) => void;
-}
-
-function formatChapterProgress(book: Book): string {
-  const chapter = book.chapters.find((item) => item.id === book.currentChapterId);
-  const pageReadout = `p. ${book.currentPage} of ${book.totalPages}`;
-  return chapter ? `${chapter.title} · ${pageReadout}` : pageReadout;
 }
 
 /**
@@ -34,9 +29,7 @@ export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps
           className={cn(
             "w-11 h-16 rounded-sm overflow-hidden shrink-0 border flex flex-col justify-between",
             coverUrl ? "p-0" : "p-gutter-xs",
-            tone.isLight
-              ? "border-outline-variant/60 dark:border-outline-variant/40"
-              : "border-outline-variant/40",
+            tone.isLight ? "border-outline-variant/60" : "border-outline-variant/40",
             BOOK_SPINE_SHADOW_CLASS,
           )}
           style={{ backgroundColor: tone.background, color: tone.foreground }}
