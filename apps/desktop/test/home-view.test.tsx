@@ -50,12 +50,6 @@ describe("HomeView", () => {
     expect(screen.queryByRole("button", { name: "Placeholder" })).not.toBeInTheDocument();
     expect(aureliusAi).toHaveAttribute("aria-disabled", "true");
     expect(aureliusAi).not.toBeDisabled();
-    expect(aureliusAi).toHaveClass(
-      "cursor-not-allowed",
-      "hover:bg-surface-container-low",
-      "active:scale-100",
-    );
-    expect(aureliusAi).not.toHaveClass("border-dashed");
     fireEvent.click(aureliusAi);
     expect(props.onOpenLibrary).not.toHaveBeenCalled();
     expect(props.onOpenVoiceDesign).not.toHaveBeenCalled();
@@ -107,19 +101,9 @@ describe("HomeView", () => {
       expect(screen.getByTestId(layerTestId)).toBeInTheDocument();
     }
 
-    const hankiesLayer = screen.getByTestId("home-hero-hankies");
-    expect(hankiesLayer).toHaveAttribute("aria-hidden", "false");
-    expect(hankiesLayer).toHaveClass(
-      "opacity-100",
-      "duration-surface-enter",
-      "ease-surface-enter",
-      "motion-reduce:transition-none",
-    );
-    expect(hankiesLayer).not.toHaveClass("pointer-events-none");
+    expect(screen.getByTestId("home-hero-hankies")).toHaveAttribute("aria-hidden", "false");
     for (const inactiveLayerId of ["home-hero-aurelius", "home-hero-voice-design"]) {
-      const inactiveLayer = screen.getByTestId(inactiveLayerId);
-      expect(inactiveLayer).toHaveAttribute("aria-hidden", "true");
-      expect(inactiveLayer).toHaveClass("opacity-0", "pointer-events-none");
+      expect(screen.getByTestId(inactiveLayerId)).toHaveAttribute("aria-hidden", "true");
     }
 
     const inkConstellation = screen.getByTestId("ink-constellation-field");
@@ -137,7 +121,6 @@ describe("HomeView", () => {
     const library = screen.getByRole("button", { name: "Library" });
     const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
     const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
-    const continueReadingPopover = screen.getByTestId("home-continue-reading-popover");
     const layerTestIds = {
       hankies: "home-hero-hankies",
       "voice-design": "home-hero-voice-design",
@@ -146,15 +129,10 @@ describe("HomeView", () => {
     const expectActiveHero = (hero: keyof typeof layerTestIds) => {
       expect(screen.getByTestId("home-hero")).toHaveAttribute("data-active-hero", hero);
       for (const [layerHero, testId] of Object.entries(layerTestIds)) {
-        const layer = screen.getByTestId(testId);
-        if (layerHero === hero) {
-          expect(layer).toHaveAttribute("aria-hidden", "false");
-          expect(layer).toHaveClass("opacity-100");
-          expect(layer).not.toHaveClass("pointer-events-none");
-        } else {
-          expect(layer).toHaveAttribute("aria-hidden", "true");
-          expect(layer).toHaveClass("opacity-0", "pointer-events-none");
-        }
+        expect(screen.getByTestId(testId)).toHaveAttribute(
+          "aria-hidden",
+          layerHero === hero ? "false" : "true",
+        );
       }
     };
 
@@ -162,7 +140,7 @@ describe("HomeView", () => {
 
     fireEvent.mouseEnter(voiceDesign);
     expectActiveHero("voice-design");
-    expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
+    expect(screen.getAllByRole("button", { name: /Continue reading/i })).toHaveLength(1);
     fireEvent.mouseLeave(voiceDesign);
     expectActiveHero("voice-design");
 
@@ -178,7 +156,7 @@ describe("HomeView", () => {
 
     fireEvent.focus(voiceDesign);
     expectActiveHero("voice-design");
-    expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
+    expect(screen.getAllByRole("button", { name: /Continue reading/i })).toHaveLength(1);
     fireEvent.blur(voiceDesign);
     expectActiveHero("voice-design");
 

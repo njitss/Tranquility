@@ -135,11 +135,8 @@ function renderSculptureFrame(
 
   const edgeBuckets = new Map<string, EdgeBucket>();
   for (const edge of AURELIUS_BUST.edges) {
-    const a = points[edge[0] ?? -1];
-    const b = points[edge[1] ?? -1];
-    if (!a || !b) {
-      continue;
-    }
+    const a = points[edge[0]!]!;
+    const b = points[edge[1]!]!;
     const alpha = Number(edge[2] ?? 0);
     const feature = Number(edge[3] ?? 0);
     const boost = Math.max(a.prox, b.prox) * 0.22;
@@ -174,14 +171,8 @@ function renderSculptureFrame(
     context.lineWidth = OUTLINE_WIDTH;
     context.beginPath();
     for (const outline of AURELIUS_BUST.outlines) {
-      if (outline.length < 2) {
-        continue;
-      }
       for (let index = 0; index < outline.length; index += 1) {
-        const point = outline[index];
-        if (!point) {
-          continue;
-        }
+        const point = outline[index]!;
         const projected = project(point[0] ?? 0, point[1] ?? 0, point[2] ?? 0);
         if (index === 0) {
           context.moveTo(projected.x, projected.y);

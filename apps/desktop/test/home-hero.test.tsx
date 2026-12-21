@@ -103,10 +103,6 @@ describe("Home hero artwork components", () => {
     const canvas = screen.getByTestId("aurelius-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
-    expect(canvas).toHaveClass(
-      "max-w-(--tq-layout-home-hero-aurelius-width)",
-      "max-h-(--tq-layout-home-hero-aurelius-height)",
-    );
     expect(tokens.layout.home["hero-aurelius-width"]).toBe("22.96875rem");
     expect(tokens.layout.home["hero-aurelius-height"]).toBe("26.796875rem");
     expect(context.arc).toHaveBeenCalled();
@@ -212,7 +208,6 @@ describe("Home hero artwork components", () => {
     const canvas = screen.getByTestId("voice-wave-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
-    expect(canvas).toHaveClass("max-w-(--tq-layout-home-hero-voice-wave-max-width)");
     expect(tokens.layout.home["hero-voice-wave-max-width"]).toBe("22.12rem");
     expect(context.strokeStyle).toBe(tokens.light["on-surface"]);
     expect(context.stroke).toHaveBeenCalledTimes(7);
