@@ -73,7 +73,7 @@ describe("Read-Aloud Now Playing helper protocol contracts", () => {
       }),
     ).toEqual({ type: "ready", protocolVersion: 1, mode: "now-playing" });
 
-    for (const command of ["play", "pause", "toggle"] as const) {
+    for (const command of ["play", "pause", "toggle", "next", "previous", "stop"] as const) {
       expect(
         NowPlayingHelperRemoteCommandEventSchema.parse({
           type: "remote-command",
@@ -94,7 +94,7 @@ describe("Read-Aloud Now Playing helper protocol contracts", () => {
     for (const invalid of [
       { type: "ready", protocolVersion: 2, mode: "now-playing" },
       { type: "ready", protocolVersion: 1, mode: "other" },
-      { type: "remote-command", protocolVersion: 1, command: "next" },
+      { type: "remote-command", protocolVersion: 1, command: "skip" },
       { type: "remote-command", protocolVersion: 2, command: "toggle" },
       { type: "error", protocolVersion: 1, code: "raw-error" },
       { type: "unknown", protocolVersion: 1 },

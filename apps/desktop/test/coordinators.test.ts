@@ -17,6 +17,7 @@ import {
   type ModelStateResponse,
   type NarrationSettings,
   type ProvidersResponse,
+  type ReadAloudCommandMessage,
   type STTTranscribeRequest,
   type STTTranscribeResponse,
   type TTSControlRequest,
@@ -38,6 +39,7 @@ import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/
 import { AppController } from "../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
+import { ReadAloudCommandDispatcher } from "../src/main/core/read-aloud-command-dispatcher.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import {
   type NarrationSettingsReader,
@@ -2127,6 +2129,128 @@ describe("AppController & Coordinators", () => {
     await vi.waitFor(() => expect(workerClient.controlCalls).toHaveLength(3));
     expect(workerClient.controlCalls[2]).toMatchObject({ action: "pause" });
     expect(handled).toEqual(["toggle_play_pause", "toggle_play_pause", "toggle_play_pause"]);
+
+    await controller.dispose();
+  });
+
+  it("routes native Now Playing next, previous, and stop to the active owner and releases ownership on stop", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    const { controller, workerClient } = await createHarness({ nowPlaying });
+    workerClient.ttsState = "ready";
+    const sent: Array<{ bookId: string; message: ReadAloudCommandMessage }> = [];
+    const dispatcher = new ReadAloudCommandDispatcher({
+      getActivePlayback: () => controller.getActivePlayback(),
+      getLastOwnerPlayback: () => controller.getLastOwnerPlayback(),
+      getTerminalErrorPlayback: () => controller.getTerminalErrorPlayback(),
+      sendToReadingRoomWindow: (bookId, message) => {
+        sent.push({ bookId, message });
+        if (bookId !== "book-a") {
+          return false;
+        }
+        if (message.command === "stop") {
+          void controller.controlSpeech({
+            action: "cancel",
+            session_id: message.expectedSessionId,
+          });
+        }
+        return true;
+      },
+      dispatchGeneric: (command, options) =>
+        controller.dispatchGenericReadAloudCommand(
+          command,
+          options?.expectedSessionId,
+          options?.requesterBookId,
+        ),
+    });
+    controller.setReadAloudCommandHandler((command) => dispatcher.dispatch(command));
+
+    await controller.speak({ text: "Owner book sentence." }, "book-a");
+    await controller.controlSpeech({ action: "pause", session_id: "sess-1" });
+    expect(nowPlaying.records.at(-1)).toMatchObject({
+      type: "update",
+      presentation: { state: "paused", ownerBookId: "book-a" },
+    });
+
+    nowPlaying.emitRemote("next");
+    nowPlaying.emitRemote("previous");
+    nowPlaying.emitRemote("stop");
+    await vi.waitFor(() => expect(nowPlaying.records.at(-1)).toEqual({ type: "clear" }));
+
+    expect(sent).toEqual([
+      {
+        bookId: "book-a",
+        message: { command: "next_sentence", expectedSessionId: "sess-1" },
+      },
+      {
+        bookId: "book-a",
+        message: { command: "previous_sentence", expectedSessionId: "sess-1" },
+      },
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-1" } },
+    ]);
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(controller.getActivePlayback()).toEqual({ sessionId: null, ownerBookId: null });
+
+    nowPlaying.emitRemote("next");
+    expect(sent).toHaveLength(3);
+
+    await controller.dispose();
+  });
+
+  it("keeps Now Playing metadata current across audio-host sentence progress and interrupted owner changes", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    const { controller, workerClient } = await createHarness({ nowPlaying });
+    workerClient.ttsState = "ready";
+    controller.setAudioHostConnected(true);
+
+    await controller.speak({ text: "Book A first sentence." }, "book-a");
+    expect(nowPlaying.records.at(-1)).toEqual({
+      type: "update",
+      presentation: {
+        state: "playing",
+        title: "Book A first sentence.",
+        artist: "Tranquility",
+        ownerBookId: "book-a",
+      },
+    });
+
+    controller.reportTtsPlaybackProgress({
+      session_id: "sess-1",
+      sentence_index: 1,
+      total_sentences: 2,
+      text: "Book A second sentence.",
+      timestamp_ms: 100,
+    });
+    expect(nowPlaying.records.at(-1)).toEqual({
+      type: "update",
+      presentation: {
+        state: "playing",
+        title: "Book A second sentence.",
+        artist: "Tranquility",
+        ownerBookId: "book-a",
+      },
+    });
+
+    workerClient.speakHook = async () => ({
+      session_id: "sess-book-b",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Book B first sentence." }, "book-b");
+    expect(nowPlaying.records.at(-1)).toEqual({
+      type: "update",
+      presentation: {
+        state: "playing",
+        title: "Book B first sentence.",
+        artist: "Tranquility",
+        ownerBookId: "book-b",
+      },
+    });
+
+    await controller.controlSpeech({ action: "cancel", session_id: "sess-book-b" });
+    expect(nowPlaying.records.at(-1)).toEqual({ type: "clear" });
 
     await controller.dispose();
   });

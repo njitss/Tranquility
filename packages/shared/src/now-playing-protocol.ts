@@ -36,7 +36,14 @@ export const NowPlayingHelperReadyEventSchema = z.object({
 });
 export type NowPlayingHelperReadyEvent = z.infer<typeof NowPlayingHelperReadyEventSchema>;
 
-export const NowPlayingHelperRemoteCommandSchema = z.enum(["play", "pause", "toggle"]);
+export const NowPlayingHelperRemoteCommandSchema = z.enum([
+  "play",
+  "pause",
+  "toggle",
+  "next",
+  "previous",
+  "stop",
+]);
 export type NowPlayingHelperRemoteCommand = z.infer<typeof NowPlayingHelperRemoteCommandSchema>;
 
 export const NowPlayingHelperRemoteCommandEventSchema = z.object({

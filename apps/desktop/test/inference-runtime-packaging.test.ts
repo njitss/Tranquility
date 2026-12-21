@@ -943,9 +943,17 @@ describe("macOS dictation helper documentation", () => {
     expect(helper).toContain("MPNowPlayingInfoCenter");
     expect(helper).toContain("MPRemoteCommandCenter");
     expect(helper).toContain("nowPlayingProtocolVersion");
+    expect(helper).toContain("nextTrackCommand");
+    expect(helper).toContain("previousTrackCommand");
+    expect(helper).toContain("stopCommand");
     expect(nativeReadme).toContain("MPNowPlayingInfoCenter");
     expect(nativeReadme).toContain("MPRemoteCommandCenter");
     expect(nativeReadme).toContain("now-playing");
+    expect(nativeReadme).toMatch(/`next`, `previous`, and `stop`/);
+    expect(nativeReadme).toMatch(/metadata update|metadata updates across/i);
+    expect(nativeReadme).toMatch(/Next Track.*next sentence/is);
+    expect(nativeReadme).toMatch(/Previous Track.*previous sentence/is);
+    expect(nativeReadme).toMatch(/Stop.*stops.*Read-Aloud/is);
     for (const topic of [
       /keyboard media keys/i,
       /AirPods|headphone inline/i,

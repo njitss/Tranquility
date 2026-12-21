@@ -110,11 +110,23 @@ describe("DarwinNowPlayingAdapter", () => {
       `${JSON.stringify({ type: "remote-command", protocolVersion: 1, command: "play" })}\n`,
     );
     child?.emitStdout(
+      `${JSON.stringify({ type: "remote-command", protocolVersion: 1, command: "next" })}\n`,
+    );
+    child?.emitStdout(
+      `${JSON.stringify({ type: "remote-command", protocolVersion: 1, command: "previous" })}\n`,
+    );
+    child?.emitStdout(
+      `${JSON.stringify({ type: "remote-command", protocolVersion: 1, command: "stop" })}\n`,
+    );
+    child?.emitStdout(
       `${JSON.stringify({ type: "remote-command", protocolVersion: 2, command: "toggle" })}\n`,
+    );
+    child?.emitStdout(
+      `${JSON.stringify({ type: "remote-command", protocolVersion: 1, command: "skip" })}\n`,
     );
     child?.emitStdout("not json\n");
     child?.emitStdout(`${JSON.stringify({ type: "unknown", protocolVersion: 1 })}\n`);
-    expect(commands).toEqual(["toggle", "play"]);
+    expect(commands).toEqual(["toggle", "play", "next", "previous", "stop"]);
   });
 
   it("does not advertise or dispatch wrong-version or non-now-playing ready events", () => {
