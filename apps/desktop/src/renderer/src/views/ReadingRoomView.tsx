@@ -1,6 +1,7 @@
 import {
   Text,
   type ThemePreference,
+  cn,
   resolveAppTheme,
   resolveReaderTheme,
   resolveTokenLength,
