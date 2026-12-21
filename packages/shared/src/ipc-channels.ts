@@ -37,6 +37,7 @@ export const IPC_CHANNELS = {
   VOICES_DELETE: "tranquility:voices:delete",
   VOICES_GET_AUDIO: "tranquility:voices:get-audio",
   VOICES_EXPORT: "tranquility:voices:export",
+  VOICES_IMPORT: "tranquility:voices:import",
   VOICE_DESIGN_PREVIEW: "tranquility:voice-design:preview",
   PERMISSIONS_REQUEST_MIC: "tranquility:permissions:request-mic",
   PERMISSIONS_REQUEST_ACCESSIBILITY: "tranquility:permissions:request-accessibility",

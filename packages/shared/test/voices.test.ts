@@ -8,10 +8,13 @@ import {
   CUSTOM_VOICE_DESIGN_MODEL_ID,
   CUSTOM_VOICE_DESIGN_PROVIDER_ID,
   CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+  CUSTOM_VOICE_IMPORT_FAILED_MESSAGE,
   CUSTOM_VOICE_PLAYBACK_ENGINE,
   CreateCustomVoiceRequestSchema,
   CustomVoiceArchiveMetadataSchema,
   CustomVoiceExportResultSchema,
+  CustomVoiceImportOutcomeSchema,
+  CustomVoiceImportResultSchema,
   CustomVoiceSchema,
   IPC_CHANNELS,
   ORB_PALETTES,
@@ -199,6 +202,38 @@ describe("@tranquility/shared custom voices contracts", () => {
     }
   });
 
+  it("requires ISO timestamp offsets and finite positive durations for Custom Voices", () => {
+    const base = {
+      id: "voice-timestamps",
+      name: "Timestamp Voice",
+      language: "en",
+      source: "designed",
+      orbPalette: "sage",
+      orbSeed: 4.25,
+      durationSec: 5.5,
+      createdAt: "2026-12-17T12:00:00.000Z",
+      updatedAt: "2026-12-17T12:00:00.000Z",
+    };
+    expect(
+      CustomVoiceSchema.parse({
+        ...base,
+        createdAt: "2026-12-17T12:00:00+02:00",
+        updatedAt: "2026-12-17T12:00:00+02:00",
+      }).createdAt,
+    ).toBe("2026-12-17T12:00:00+02:00");
+
+    for (const invalid of [
+      { createdAt: "not-a-date" },
+      { updatedAt: "not-a-date" },
+      { createdAt: "" },
+      { updatedAt: "2026-12-17" },
+      { durationSec: Number.POSITIVE_INFINITY },
+      { durationSec: Number.NaN },
+    ]) {
+      expect(() => CustomVoiceSchema.parse({ ...base, ...invalid })).toThrow();
+    }
+  });
+
   it("validates portable Custom Voice archive metadata and export results", () => {
     expect(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION).toBe(1);
     expect(CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME).toBe("voice.json");
@@ -245,6 +280,9 @@ describe("@tranquility/shared custom voices contracts", () => {
       { formatVersion: 1, createdWith: undefined },
       { formatVersion: 1, createdWith: { providerId: "provider" } },
       { formatVersion: 1, id: "../escape" },
+      { formatVersion: 1, createdAt: "not-a-date" },
+      { formatVersion: 1, updatedAt: "not-a-date" },
+      { formatVersion: 1, durationSec: Number.POSITIVE_INFINITY },
       { formatVersion: 1, extra: true },
     ]) {
       expect(() => CustomVoiceArchiveMetadataSchema.parse({ ...metadata, ...invalid })).toThrow();
@@ -265,6 +303,61 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(() => CustomVoiceExportResultSchema.parse({ status: "error", message: "" })).toThrow();
   });
 
+  it("validates per-file Custom Voice import outcomes and results", () => {
+    expect(CUSTOM_VOICE_IMPORT_FAILED_MESSAGE).toBe("Couldn't import Custom Voices. Try again.");
+
+    const outcomes = [
+      {
+        status: "imported",
+        fileName: "Calm Clara.zip",
+        voiceId: "voice-1",
+        voiceName: "Calm Clara",
+      },
+      {
+        status: "imported-copy",
+        fileName: "Copy.zip",
+        voiceId: "voice-2",
+        voiceName: "Copy",
+      },
+      { status: "skipped-identical", fileName: "Same.zip", voiceName: "Same" },
+      { status: "rejected", fileName: "Bad.zip", message: "This archive is invalid." },
+    ];
+    for (const outcome of outcomes) {
+      expect(CustomVoiceImportOutcomeSchema.parse(outcome)).toEqual(outcome);
+    }
+
+    for (const invalid of [
+      { status: "imported", fileName: "a.zip", voiceId: "../escape", voiceName: "A" },
+      { status: "imported", fileName: "a.zip", voiceId: "voice-1", voiceName: "" },
+      { status: "imported-copy", fileName: "", voiceId: "voice-1", voiceName: "A" },
+      { status: "skipped-identical", fileName: "a.zip" },
+      { status: "rejected", fileName: "a.zip", message: "" },
+      { status: "rejected", fileName: "a.zip", message: "bad", extra: true },
+    ]) {
+      expect(() => CustomVoiceImportOutcomeSchema.parse(invalid)).toThrow();
+    }
+
+    expect(
+      CustomVoiceImportResultSchema.parse({
+        status: "completed",
+        outcomes,
+      }),
+    ).toEqual({ status: "completed", outcomes });
+    expect(CustomVoiceImportResultSchema.parse({ status: "cancelled" })).toEqual({
+      status: "cancelled",
+    });
+    expect(
+      CustomVoiceImportResultSchema.parse({
+        status: "error",
+        message: CUSTOM_VOICE_IMPORT_FAILED_MESSAGE,
+      }),
+    ).toEqual({ status: "error", message: CUSTOM_VOICE_IMPORT_FAILED_MESSAGE });
+    expect(() => CustomVoiceImportResultSchema.parse({ status: "error", message: "" })).toThrow();
+    expect(() =>
+      CustomVoiceImportResultSchema.parse({ status: "completed", outcomes: [{}] }),
+    ).toThrow();
+  });
+
   it("exposes Custom Voice and mic permission channels in Zod-free ipc-channels", () => {
     expect(DirectIpcChannels).toEqual(IPC_CHANNELS);
     expect(DirectIpcChannels.VOICES_LIST).toBe("tranquility:voices:list");
@@ -273,6 +366,7 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(DirectIpcChannels.VOICES_DELETE).toBe("tranquility:voices:delete");
     expect(DirectIpcChannels.VOICES_GET_AUDIO).toBe("tranquility:voices:get-audio");
     expect(DirectIpcChannels.VOICES_EXPORT).toBe("tranquility:voices:export");
+    expect(DirectIpcChannels.VOICES_IMPORT).toBe("tranquility:voices:import");
     expect(DirectIpcChannels.VOICE_DESIGN_PREVIEW).toBe("tranquility:voice-design:preview");
     expect(DirectIpcChannels.PERMISSIONS_REQUEST_MIC).toBe("tranquility:permissions:request-mic");
     expect(DirectIpcChannels.PERMISSIONS_REQUEST_ACCESSIBILITY).toBe(
