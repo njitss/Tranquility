@@ -1,4 +1,13 @@
-import { ArrowRight, Check, FolderOpen, Icon, Minus, cn } from "@tranquility/design-system";
+import {
+  ArrowRight,
+  Button,
+  Check,
+  FolderOpen,
+  Icon,
+  Input,
+  Minus,
+  cn,
+} from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
 import { type CollectionTreeNode, MAX_COLLECTION_INDENT_STEPS } from "../../lib/collection-tree.js";
@@ -65,12 +74,14 @@ export function CollectionAssignmentTree({
           return (
             <li key={collection.id} className="min-w-0">
               <label
+                htmlFor={`collection-assignment-${collection.id}`}
                 className={cn(
                   "w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-within:outline-2 focus-within:outline-primary",
                   busy && "opacity-55 cursor-not-allowed",
                 )}
               >
-                <input
+                <Input
+                  id={`collection-assignment-${collection.id}`}
                   type="checkbox"
                   checked={membership === "all"}
                   aria-checked={checked}
@@ -104,8 +115,8 @@ export function CollectionAssignmentTree({
                       : "border-primary bg-primary text-on-primary",
                   )}
                 >
-                  {membership === "all" ? <Icon icon={Check} size={12} /> : null}
-                  {membership === "some" ? <Icon icon={Minus} size={12} /> : null}
+                  {membership === "all" ? <Icon icon={Check} size="xs" /> : null}
+                  {membership === "some" ? <Icon icon={Minus} size="xs" /> : null}
                 </span>
               </label>
               {children.length > 0 ? (
@@ -125,7 +136,9 @@ export function CollectionAssignmentTree({
         const assigned = membership === "all";
         return (
           <li key={collection.id} className="min-w-0">
-            <button
+            <Button
+              size="unstyled"
+              variant="utility"
               type="button"
               aria-disabled={busy}
               aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
@@ -152,7 +165,7 @@ export function CollectionAssignmentTree({
                   </span>
                 </span>
               ) : null}
-            </button>
+            </Button>
             {children.length > 0 ? (
               <CollectionAssignmentTree
                 nodes={children}

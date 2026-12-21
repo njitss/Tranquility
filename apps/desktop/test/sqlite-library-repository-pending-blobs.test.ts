@@ -3,7 +3,6 @@ import { writeFileSync } from "node:fs";
 
 import { join } from "node:path";
 import type { Book } from "@tranquility/shared";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 

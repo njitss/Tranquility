@@ -1,4 +1,3 @@
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";

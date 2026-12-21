@@ -80,6 +80,34 @@ describe("SQLite Library repository Collections", () => {
     expect(reloaded.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
   });
 
+  it("loads legacy plain-text emoji Collection icons as unset", async () => {
+    const userDataDir = createTempDir();
+    const { repo } = await openRepository({ userDataDir, seed: TEST_LIBRARY_SEED });
+    const created = await repo.createCollection({ name: "Legacy Text Icon" });
+    repo.close();
+
+    const db = new Database(join(userDataDir, "library.db"));
+    try {
+      db.prepare("UPDATE collections SET icon_json = ? WHERE id = ?").run(
+        JSON.stringify({ kind: "emoji", emoji: "a" }),
+        created.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const { repo: reopened } = await openRepository({
+      userDataDir,
+      seed: TEST_LIBRARY_SEED,
+    });
+    expect(
+      (await reopened.listCollections()).find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+    expect(
+      reopened.exportSyncRecords().collections.find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+  });
+
   it("renames, unassigns, and soft-deletes Collections with tombstones that persist across restarts", async () => {
     const userDataDir = createTempDir();
     const { repo: repo1 } = await openRepository({ userDataDir, seed: TEST_LIBRARY_SEED });

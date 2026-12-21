@@ -77,6 +77,9 @@ describe("Settings modal shell", () => {
     renderModal();
     const search = screen.getByLabelText("Search settings");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    for (const button of within(nav).getAllByRole("button")) {
+      expect(button).toHaveClass("justify-start");
+    }
 
     fireEvent.change(search, { target: { value: "Claude Code" } });
     expect(

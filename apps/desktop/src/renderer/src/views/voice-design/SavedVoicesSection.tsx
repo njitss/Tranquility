@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Icon, VoiceOrb } from "@tranquility/design-system";
+import { Button, ChevronDown, ChevronRight, Icon, VoiceOrb } from "@tranquility/design-system";
 import type { CustomVoice } from "@tranquility/shared";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
 
@@ -23,14 +23,16 @@ export function SavedVoicesSection({
       data-testid="saved-voices-section"
       className="flex flex-col gap-1.5"
     >
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         type="button"
         onClick={onToggle}
         aria-expanded={open}
         aria-controls="saved-voices-grid"
         className="w-full px-1 py-0.5 flex items-center justify-between gap-gutter-sm text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
       >
-        <span className="font-label text-[11px] leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
+        <span className="font-label text-label-md leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
           SAVED VOICES
         </span>
         <Icon
@@ -38,11 +40,11 @@ export function SavedVoicesSection({
           size="sm"
           className="text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change"
         />
-      </button>
+      </Button>
 
       <div id="saved-voices-grid" hidden={!open}>
         {voices.length === 0 ? (
-          <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-[12px] text-on-surface-variant">
+          <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
             No saved Custom Voices yet.
           </div>
         ) : (
@@ -73,7 +75,9 @@ export interface SavedVoiceCardProps {
 
 export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps) {
   return (
-    <button
+    <Button
+      size="unstyled"
+      variant="utility"
       type="button"
       onClick={onSelect}
       className="tq-voice-card w-full text-left p-2 flex items-center gap-2 group cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
@@ -90,7 +94,7 @@ export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps)
       </div>
       <div className="flex flex-col gap-0 min-w-0 flex-1">
         <div className="flex items-center justify-between gap-1">
-          <span className="font-title text-[13px] leading-snug font-semibold text-on-surface truncate">
+          <span className="font-title text-label-lg leading-snug font-semibold text-on-surface truncate">
             {voice.name}
           </span>
           {active ? (
@@ -102,11 +106,11 @@ export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps)
         </div>
         <div className="flex items-center gap-1 text-on-surface-variant">
           <LanguageFlag language={voice.language} className="w-3 h-3" />
-          <span className="font-ui text-[12px] leading-tight truncate">
+          <span className="font-ui text-ui-sm leading-tight truncate">
             {getLanguageLabel(voice.language)}
           </span>
         </div>
       </div>
-    </button>
+    </Button>
   );
 }

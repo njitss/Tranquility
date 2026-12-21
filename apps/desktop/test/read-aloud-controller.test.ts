@@ -31,6 +31,12 @@ import {
   UNSUPPORTED_LANGUAGE_MESSAGE,
 } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
 
+async function flushPromises(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 function makeDoc(html: string, lang = "en"): Document {
   const doc = document.implementation.createHTMLDocument("Section");
   doc.documentElement.lang = lang;
@@ -1233,7 +1239,7 @@ describe("ReadingRoomReadAloudController", () => {
 
     await controller.stop();
     resolvers.shift()?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
     expect(scrollStarts).toEqual(["One sentence."]);
     expect(controller.getSnapshot().status).toBe("idle");
 

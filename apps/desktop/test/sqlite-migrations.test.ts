@@ -654,7 +654,7 @@ describe("Library database migrations and pre-migration backups", () => {
     );
     mkdirSync(join(backupsDir, "nested"));
 
-    const { repo } = await openRepository({
+    await openRepository({
       userDataDir,
       blobStore: new BookBlobStore(userDataDir),
       seed: null,

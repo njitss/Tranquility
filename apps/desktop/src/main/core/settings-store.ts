@@ -47,7 +47,7 @@ export class SettingsStore {
     let parsed: unknown;
     try {
       const raw = readFileSync(this.filePath, "utf-8");
-      parsed = JSON.parse(raw) as unknown;
+      parsed = JSON.parse(raw);
     } catch (err) {
       if (!(err instanceof SyntaxError)) {
         throw err;
