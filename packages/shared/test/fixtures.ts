@@ -5,12 +5,14 @@ export const TEST_COLLECTIONS: readonly Collection[] = [
     id: "col-alpha",
     name: "Field Notes",
     parentId: null,
+    icon: null,
     createdAt: "2026-11-15T10:00:00.000Z",
   },
   {
     id: "col-beta",
     name: "Craft & Design",
     parentId: null,
+    icon: null,
     createdAt: "2026-11-18T11:30:00.000Z",
   },
 ];

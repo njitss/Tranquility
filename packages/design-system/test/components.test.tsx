@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AppleICloudIcon,
   Button,
   Card,
   CardContent,
+  CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
+  CatalogIcon,
   Checkbox,
   Chip,
   Field,
   FieldLabel,
+  GoogleDriveIcon,
   Input,
   RangeSlider,
   Select,
@@ -21,6 +26,8 @@ import {
   applyDocumentTheme,
   chipVariants,
   cn,
+  isLucideCatalogIconName,
+  searchLucideCatalogIconNames,
 } from "../src/index.js";
 
 describe("@tranquility/design-system components", () => {
@@ -45,7 +52,11 @@ describe("@tranquility/design-system components", () => {
     expect(primary).toHaveClass("rounded-full", "bg-primary", "text-on-primary");
 
     const icon = screen.getByRole("button", { name: "Settings" });
-    expect(icon).toHaveClass("rounded-full", "h-9", "w-9");
+    expect(icon).toHaveClass(
+      "rounded-full",
+      "h-(--tq-layout-control-icon-xl)",
+      "w-(--tq-layout-control-icon-xl)",
+    );
 
     const utility = screen.getByRole("button", { name: "Load" });
     expect(utility).toHaveClass("bg-transparent", "border-0", "text-on-surface-variant");
@@ -138,14 +149,28 @@ describe("@tranquility/design-system components", () => {
     const parentClick = vi.fn();
     const onDismiss = vi.fn();
     render(
-      <Chip variant="input" onClick={parentClick} onDismiss={onDismiss} dismissLabel="Remove label">
-        Label
-      </Chip>,
+      <div onClick={parentClick}>
+        <Chip variant="input" onDismiss={onDismiss} dismissLabel="Remove label">
+          Label
+        </Chip>
+      </div>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Remove label" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(parentClick).not.toHaveBeenCalled();
+  });
+
+  it("renders a semantic button when a non-dismiss Chip receives onClick", () => {
+    const onClick = vi.fn();
+    render(
+      <Chip variant="status" onClick={onClick}>
+        Ready
+      </Chip>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("renders Slider, RangeSlider, Typography, and FormControls", () => {
@@ -292,6 +317,50 @@ describe("@tranquility/design-system components", () => {
     expect(action.closest("label")).toBeNull();
     fireEvent.click(action);
     expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders CardDescription, CardFooter, and brand icons with resolved sizes", () => {
+    render(
+      <Card>
+        <CardDescription className="custom-description">Quiet description</CardDescription>
+        <CardFooter className="custom-footer">Footer action</CardFooter>
+        <AppleICloudIcon size={32} aria-label="iCloud sync" />
+        <AppleICloudIcon size="28" />
+        <AppleICloudIcon size="not-a-number" />
+        <AppleICloudIcon />
+        <GoogleDriveIcon size={20} aria-label="Drive sync" />
+      </Card>,
+    );
+
+    expect(screen.getByText("Quiet description")).toHaveClass("custom-description");
+    expect(screen.getByText("Footer action")).toHaveClass("custom-footer");
+    expect(screen.getByLabelText("iCloud sync")).toHaveAttribute("width", "32");
+    expect(screen.getByLabelText("iCloud sync")).toHaveAttribute("height", "32");
+    expect(screen.getByLabelText("Drive sync")).toHaveAttribute("width", "20");
+  });
+
+  it("exposes catalog icon lookup, search normalization, valid rendering, and fallbacks", async () => {
+    expect(isLucideCatalogIconName("book-open")).toBe(true);
+    expect(isLucideCatalogIconName("not-a-real-icon")).toBe(false);
+    expect(searchLucideCatalogIconNames("")).toContain("book-open");
+    expect(searchLucideCatalogIconNames("  Book   Open ")).toContain("book-open");
+    expect(searchLucideCatalogIconNames("zzzz-no-match")).toEqual([]);
+
+    const fallback = () => <span data-testid="icon-fallback">Missing</span>;
+    const missing = render(<CatalogIcon name="not-a-real-icon" fallback={fallback} />);
+    expect(screen.getByTestId("icon-fallback")).toBeInTheDocument();
+    missing.unmount();
+    const empty = render(<CatalogIcon name="not-a-real-icon" />);
+    expect(empty.container.firstChild).toBeNull();
+    empty.unmount();
+
+    const valid = render(
+      <CatalogIcon name="book-open" size={18} strokeWidth={2} className="custom-icon" />,
+    );
+    await waitFor(() => expect(valid.container.querySelector("svg")).not.toBeNull());
+
+    const named = render(<CatalogIcon name="book-open" size="lg" fallback={fallback} />);
+    await waitFor(() => expect(named.container.querySelector("svg")).not.toBeNull());
   });
 
   it("synchronizes data-theme on documentElement", () => {

@@ -7,11 +7,12 @@ import {
   SyncSnapshotRecordsV1Schema,
   SyncSnapshotRecordsV2Schema,
   SyncSnapshotRecordsV3Schema,
+  SyncSnapshotRecordsV4Schema,
   SyncTimestampSchema,
 } from "./sync.js";
 
 export const LIBRARY_BACKUP_FORMAT = "tranquility-library-backup";
-export const LIBRARY_BACKUP_FORMAT_VERSION = 4;
+export const LIBRARY_BACKUP_FORMAT_VERSION = 5;
 export const LIBRARY_BACKUP_MANIFEST_FILE_NAME = "manifest.json";
 export const LIBRARY_BACKUP_RECORDS_FILE_NAME = "records.json";
 
@@ -46,7 +47,7 @@ export type LibraryBackupBlobEntry = z.infer<typeof LibraryBackupBlobEntrySchema
 export const LibraryBackupManifestSchema = z
   .object({
     format: z.literal(LIBRARY_BACKUP_FORMAT),
-    formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+    formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
     createdAt: SyncTimestampSchema,
     appVersion: z.string().min(1),
     records: z
@@ -93,6 +94,8 @@ export const LibraryBackupRecordsV2Schema = SyncSnapshotRecordsV2Schema;
 export type LibraryBackupRecordsV2 = z.infer<typeof LibraryBackupRecordsV2Schema>;
 export const LibraryBackupRecordsV3Schema = SyncSnapshotRecordsV3Schema;
 export type LibraryBackupRecordsV3 = z.infer<typeof LibraryBackupRecordsV3Schema>;
+export const LibraryBackupRecordsV4Schema = SyncSnapshotRecordsV4Schema;
+export type LibraryBackupRecordsV4 = z.infer<typeof LibraryBackupRecordsV4Schema>;
 
 export const LibraryBackupPreviewSchema = z
   .object({

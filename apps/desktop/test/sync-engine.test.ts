@@ -3,11 +3,8 @@ import type {
   LibraryChangeEvent,
   PartialAppSettings,
   SyncBookRecord,
-  SyncBookmarkRecord,
   SyncCollectionRecord,
   SyncErrorReason,
-  SyncHighlightRecord,
-  SyncNoteRecord,
   SyncRecords,
   SyncStateSnapshot,
 } from "@tranquility/shared";
@@ -21,7 +18,6 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import type {
   ConnectedFolderValidationResult,
-  ProviderErrorInfo,
   SnapshotScanResult,
   SnapshotWriteResult,
   TransportOperationFailure,
@@ -35,7 +31,6 @@ import {
   type SyncEngineOptions,
   type SyncEngineTimers,
   type SyncTransport,
-  type SyncTransportContext,
   type SyncTransportFactory,
 } from "../src/main/core/sync-engine.js";
 import { mergeSyncRecords } from "../src/main/core/sync-merge.js";
@@ -119,56 +114,14 @@ const makeBook = (id: string, title: string): SyncBookRecord => ({
   deviceId: REMOTE_DEVICE,
 });
 
-const makeHighlight = (id: string, bookId: string): SyncHighlightRecord => ({
-  id,
-  bookId,
-  color: "botanical-sage",
-  anchor: {
-    cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
-    chapterId: "ch-1",
-    pageNumber: 1,
-    quote: "Early light",
-  },
-  createdAt: "2026-12-09T19:10:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
-const makeNote = (id: string, bookId: string, highlightId: string): SyncNoteRecord => ({
-  id,
-  bookId,
-  highlightId,
-  body: "Opening image.",
-  createdAt: "2026-12-09T19:12:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
-const makeBookmark = (id: string, bookId: string): SyncBookmarkRecord => ({
-  id,
-  bookId,
-  anchor: {
-    cfi: "epubcfi(/6/4!/4/2/1:0)",
-    chapterId: "ch-1",
-    pageNumber: 12,
-  },
-  label: "Chapter stop",
-  createdAt: "2026-12-10T09:30:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
 function makeSnapshotText(
   writerDeviceId: string,
   records: SyncRecords,
-  formatVersion = 4,
+  formatVersion = 5,
   appVersion = "0.1.0",
   exportedAt = "2026-12-20T04:00:00.000Z",
 ): string {
-  if (formatVersion !== 4) {
+  if (formatVersion !== 5) {
     return JSON.stringify({
       formatVersion,
       writerDeviceId,
@@ -312,7 +265,6 @@ class FakeTransport implements SyncTransport {
   constructor(
     private readonly world: FakeSyncWorld,
     private readonly folderPath: string,
-    private readonly context: SyncTransportContext,
   ) {}
 
   async validateFolder(): Promise<ConnectedFolderValidationResult> {
@@ -415,7 +367,7 @@ class FakeSyncWorld {
   private readonly snapshotsByFolder = new Map<string, Map<string, string>>();
 
   readonly factory: SyncTransportFactory = (folderPath, context) => {
-    const transport = new FakeTransport(this, folderPath, context);
+    const transport = new FakeTransport(this, folderPath);
     this.bindings.push({
       folderPath,
       signal: context.signal,
@@ -434,7 +386,7 @@ class FakeSyncWorld {
     return map;
   }
 
-  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 4) {
+  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 5) {
     this.folderSnapshots(folderPath).set(
       deviceId,
       makeSnapshotText(deviceId, records, formatVersion),
@@ -654,7 +606,7 @@ describe("SyncEngine lifecycle", () => {
     ).toHaveLength(1);
   });
 
-  it("upgrades an unchanged v1 own snapshot to formatVersion 4 and merges v1 and v2 remote records", async () => {
+  it("upgrades an unchanged v1 own snapshot to formatVersion 5 and merges v1 and v2 remote records", async () => {
     const local = emptyRecords();
     const localCollection = makeCollection("col-local", "Local", { deviceId: DEVICE_ID });
     local.collections = [localCollection];
@@ -727,7 +679,7 @@ describe("SyncEngine lifecycle", () => {
     expect(harness.world.ops("write")).toHaveLength(1);
     const ownContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
     const parsed = SyncSnapshotSchema.parse(JSON.parse(ownContent));
-    expect(parsed.formatVersion).toBe(4);
+    expect(parsed.formatVersion).toBe(5);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-local",
       "col-v1-remote",
@@ -750,7 +702,7 @@ describe("SyncEngine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
 
     await harness.engine.syncNow();
     expect(harness.engine.getSyncState()).toEqual({
@@ -1021,7 +973,7 @@ describe("SyncEngine lifecycle", () => {
     const remote = emptyRecords();
     remote.collections = [makeCollection("col-remote", "Remote")];
     const harness = createHarness({ folderPath: null, localRecords: local });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1073,7 +1025,7 @@ describe("SyncEngine lifecycle", () => {
     const previousState = harness.engine.getSyncState();
     const writesBefore = harness.world.ops("write").length;
     const blobCallsBefore = harness.blobPass.mock.calls.length;
-    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
 
     await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
       status: "error",
@@ -1095,7 +1047,7 @@ describe("SyncEngine lifecycle", () => {
     const harness = createHarness();
     await harness.engine.syncNow();
     const writesBefore = harness.world.ops("write").length;
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1802,9 +1754,10 @@ describe("SyncEngine export hold", () => {
     expect(harness.settings.get().storage.syncPaused).toBe(false);
 
     gate.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(taskStarted).toBe(true);
-    expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    await vi.waitFor(() => {
+      expect(taskStarted).toBe(true);
+      expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    });
     const bindingsDuringHold = harness.world.bindings.length;
     await harness.engine.syncNow();
     harness.engine.notifyLibraryChanged();

@@ -1,12 +1,8 @@
-import { AlertCircle, Icon, PenLine, Trash2 } from "@tranquility/design-system";
+import { AlertCircle, Icon, IconButton, PenLine, Trash2 } from "@tranquility/design-system";
 import type { HighlightPaletteEntry } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
 import { HighlightColorEditForm } from "./HighlightColorForm.js";
 import type { HighlightColorFormError } from "./HighlightColorForm.js";
-import {
-  highlightColorDeleteButtonClass,
-  highlightColorIconButtonClass,
-} from "./highlightColorClasses.js";
 import { getLowContrastWarningLines } from "./highlightColorContrast.js";
 
 export interface HighlightColorRowProps {
@@ -121,27 +117,27 @@ export function HighlightColorRow({
         ) : null}
       </div>
       <div className="flex items-center gap-0.5 shrink-0">
-        <button
+        <IconButton
+          variant="ghost"
+          size="sm"
           ref={(node) => registerEditButton(entry.id, node)}
-          type="button"
           title="Edit color"
           aria-label={`Edit ${entry.name}`}
           onClick={() => onStartEditing(entry)}
-          className={highlightColorIconButtonClass}
         >
           <Icon icon={PenLine} size="xs" />
-        </button>
-        <button
+        </IconButton>
+        <IconButton
+          variant="danger"
+          size="sm"
           ref={(node) => registerDeleteButton(entry.id, node)}
-          type="button"
           title="Delete color"
           aria-label={`Delete ${entry.name}`}
           disabled={activeCount <= 1 || deletingRowId === entry.id}
           onClick={() => onDeleteClick(entry)}
-          className={highlightColorDeleteButtonClass}
         >
           <Icon icon={Trash2} size="xs" />
-        </button>
+        </IconButton>
       </div>
     </li>
   );
