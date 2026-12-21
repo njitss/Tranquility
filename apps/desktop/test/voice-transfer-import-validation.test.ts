@@ -70,9 +70,29 @@ describe("Custom Voice archive import validation", () => {
   };
 
   const writeArchive = (dir: string, fileName: string, entries: readonly RawZipEntry[]): string => {
+    return writeArchiveBytes(dir, fileName, buildRawZip(entries));
+  };
+
+  const writeArchiveBytes = (dir: string, fileName: string, bytes: Buffer): string => {
     const archivePath = join(dir, fileName);
-    writeFileSync(archivePath, buildRawZip(entries));
+    writeFileSync(archivePath, bytes);
     return archivePath;
+  };
+
+  const corruptFirstLocalHeader = (bytes: Buffer): Buffer => {
+    const corrupted = Buffer.from(bytes);
+    corrupted[0] = 0x00;
+    return corrupted;
+  };
+
+  const corruptFirstCompressedData = (bytes: Buffer): Buffer => {
+    const corrupted = Buffer.from(bytes);
+    const nameLength = corrupted.readUInt16LE(26);
+    const extraLength = corrupted.readUInt16LE(28);
+    const compressedSize = corrupted.readUInt32LE(18);
+    const dataStart = 30 + nameLength + extraLength;
+    corrupted.fill(0xff, dataStart, dataStart + compressedSize);
+    return corrupted;
   };
 
   const importSingle = async (
@@ -160,6 +180,11 @@ describe("Custom Voice archive import validation", () => {
       {
         fileName: "backslash.zip",
         entries: [...validEntries, { name: "folder\\evil.txt", data: Buffer.from("evil") }],
+        message: /unsafe file name/i,
+      },
+      {
+        fileName: "nul-name.zip",
+        entries: [...validEntries, { name: "voice.json\0", data: Buffer.from("evil") }],
         message: /unsafe file name/i,
       },
       {
@@ -286,6 +311,29 @@ describe("Custom Voice archive import validation", () => {
         message: /metadata.*invalid/i,
       },
       {
+        fileName: "bad-created-at.zip",
+        metadata: validMetadata({ createdAt: "not-a-date" }),
+        message: /metadata.*invalid/i,
+      },
+      {
+        fileName: "bad-updated-at.zip",
+        metadata: validMetadata({ updatedAt: "2026-12-17" }),
+        message: /metadata.*invalid/i,
+      },
+      {
+        fileName: "infinite-duration.zip",
+        metadata: JSON.stringify(validMetadata()).replace('"durationSec":7', '"durationSec":1e309'),
+        message: /metadata.*invalid/i,
+      },
+      {
+        fileName: "far-future-timestamps.zip",
+        metadata: validMetadata({
+          createdAt: "9999-12-31T23:59:59.000Z",
+          updatedAt: "9999-12-31T23:59:59.000Z",
+        }),
+        message: /too far in the future/i,
+      },
+      {
         fileName: "bad-palette.zip",
         metadata: validMetadata({ orbPalette: "crimson" }),
         message: /metadata.*invalid/i,
@@ -337,6 +385,56 @@ describe("Custom Voice archive import validation", () => {
     ]);
     await expectRejected(store, tooLargeMetadata, /metadata.*too large/i);
     expect(store.list()).toEqual(baseline);
+  });
+
+  it("rejects far-future timestamps without advancing the Library clock or breaking sync export", async () => {
+    const dir = createTempDir();
+    const { repo, store } = await openStore();
+    const archivePath = writeArchive(
+      dir,
+      "future.zip",
+      voiceEntries(
+        validMetadata({
+          id: "future-voice",
+          createdAt: "9999-12-31T23:59:59.000Z",
+          updatedAt: "9999-12-31T23:59:59.000Z",
+        }),
+      ),
+    );
+
+    await expectRejected(store, archivePath, /too far in the future/i);
+    expect(store.list()).toEqual([]);
+
+    const created = store.create({
+      name: "Local Voice",
+      language: "en",
+      source: "designed",
+      wavBytes: createTestVoiceWav({ durationSec: 4 }),
+    });
+    expect(Date.parse(created.createdAt)).toBeLessThan(Date.parse("2100-01-01T00:00:00.000Z"));
+    expect(Date.parse(created.updatedAt)).toBeLessThan(Date.parse("2100-01-01T00:00:00.000Z"));
+    expect(() => repo.exportSyncRecords()).not.toThrow();
+  });
+
+  it("normalizes Custom Voice duration from the validated reference audio", async () => {
+    const dir = createTempDir();
+    const { store } = await openStore();
+    const metadata = validMetadata({
+      id: "duration-voice",
+      durationSec: 19.75,
+    });
+    const archivePath = writeArchive(
+      dir,
+      "wrong-duration.zip",
+      voiceEntries(metadata, createTestVoiceWav({ durationSec: 4 })),
+    );
+
+    const outcome = await importSingle(store, archivePath);
+    expect(outcome).toMatchObject({
+      status: "imported",
+      voiceId: "duration-voice",
+    });
+    expect(store.get("duration-voice")?.durationSec).toBe(4);
   });
 
   it("normalizes optional metadata text on import", async () => {
@@ -436,6 +534,92 @@ describe("Custom Voice archive import validation", () => {
     await expectRejected(store, oversizedAudioPath, /exceeds the 10 MB limit/i);
 
     expect(store.list()).toEqual([]);
+  });
+
+  it("rejects stream integrity failures, deflate cap overflows, corrupt local headers, and NUL names without writing storage", async () => {
+    const dir = createTempDir();
+    const { repo, store, voicesDir, blobStore } = await openStore();
+    const metadata = validMetadata();
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
+    const [metadataEntry, audioEntry] = voiceEntries(metadata, wavBytes);
+    const assertUntouched = () => {
+      expect(repo.listCustomVoices()).toEqual([]);
+      expect(readdirSync(voicesDir)).toEqual([]);
+      expect(readdirSync(blobStore.voicesDir)).toEqual([]);
+    };
+
+    const streamTooLong = writeArchive(dir, "stream-too-long.zip", [
+      { ...metadataEntry, compressionMethod: 8, declaredUncompressedSize: 10 },
+      audioEntry,
+    ]);
+    const tooLongMessage = await expectRejected(
+      store,
+      streamTooLong,
+      /declared file sizes|isn't a valid Custom Voice archive/i,
+    );
+    expect(tooLongMessage).not.toMatch(/zlib|inflate|expected|got at least/i);
+    assertUntouched();
+
+    const declaredLarger = writeArchive(dir, "declared-larger.zip", [
+      {
+        ...metadataEntry,
+        compressionMethod: 8,
+        declaredUncompressedSize: metadataEntry.data.length + 100,
+      },
+      audioEntry,
+    ]);
+    await expectRejected(
+      store,
+      declaredLarger,
+      /declared file sizes|isn't a valid Custom Voice archive/i,
+    );
+    assertUntouched();
+
+    const oversizedMetadata = Buffer.alloc(64 * 1024 + 16, 0x20);
+    const deflateOverCap = writeArchive(dir, "deflate-over-cap.zip", [
+      {
+        ...metadataEntry,
+        data: oversizedMetadata,
+        compressionMethod: 8,
+        declaredUncompressedSize: 64 * 1024,
+      },
+      audioEntry,
+    ]);
+    const overCapMessage = await expectRejected(
+      store,
+      deflateOverCap,
+      /too large|declared file sizes|isn't a valid Custom Voice archive/i,
+    );
+    expect(overCapMessage).not.toMatch(/zlib|inflate/i);
+    assertUntouched();
+
+    const validMetadataBytes = buildRawZip([
+      { ...metadataEntry, compressionMethod: 8 },
+      audioEntry,
+    ]);
+    const corruptDeflate = writeArchiveBytes(
+      dir,
+      "corrupt-deflate.zip",
+      corruptFirstCompressedData(validMetadataBytes),
+    );
+    await expectRejected(store, corruptDeflate, /isn't a valid Custom Voice archive/i);
+    assertUntouched();
+
+    const corruptLocalHeader = writeArchiveBytes(
+      dir,
+      "corrupt-local-header.zip",
+      corruptFirstLocalHeader(buildRawZip([metadataEntry, audioEntry])),
+    );
+    await expectRejected(store, corruptLocalHeader, /isn't a valid Custom Voice archive/i);
+    assertUntouched();
+
+    const nulName = writeArchive(dir, "nul-name-stream.zip", [
+      metadataEntry,
+      audioEntry,
+      { name: "extra\0.bin", data: Buffer.from("evil") },
+    ]);
+    await expectRejected(store, nulName, /unsafe file name/i);
+    assertUntouched();
   });
 
   it("imports valid archives and reports invalid archives independently in one batch", async () => {

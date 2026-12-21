@@ -48,6 +48,8 @@ export const CustomVoiceIdSchema = z
 
 export const CustomVoiceNameSchema = z.string().trim().min(1);
 export const CustomVoiceLanguageSchema = z.string().trim().min(1);
+export const CustomVoiceTimestampSchema = z.string().datetime({ offset: true });
+export const CustomVoiceDurationSchema = z.number().finite().positive();
 
 export const OptionalNormalizedTextSchema = z.preprocess((value) => {
   if (value === null || value === undefined) {
@@ -98,10 +100,10 @@ const CustomVoiceWireSchema = z.object({
   description: OptionalNormalizedTextSchema,
   refText: OptionalNormalizedTextSchema,
   orbPalette: OrbPaletteSchema,
-  orbSeed: z.number().min(1.0).max(12.0),
-  durationSec: z.number().positive(),
-  createdAt: z.string().min(1),
-  updatedAt: z.string().min(1),
+  orbSeed: z.number().finite().min(1.0).max(12.0),
+  durationSec: CustomVoiceDurationSchema,
+  createdAt: CustomVoiceTimestampSchema,
+  updatedAt: CustomVoiceTimestampSchema,
   createdWith: CustomVoiceProvenanceSchema.nullable().optional(),
   playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE).optional(),
 });

@@ -276,8 +276,11 @@ const VOICE_ARCHIVE_INVALID_METADATA_MESSAGE =
 const VOICE_ARCHIVE_NEWER_FORMAT_MESSAGE =
   "This Custom Voice archive was created by a newer version of Tranquility. Update Tranquility to import it.";
 const VOICE_ARCHIVE_INVALID_ID_MESSAGE = "This archive has an invalid Custom Voice ID.";
+const VOICE_ARCHIVE_FUTURE_TIMESTAMP_MESSAGE =
+  "This archive has a timestamp too far in the future.";
 const VOICE_ARCHIVE_SIZE_MISMATCH_MESSAGE = "This archive does not match its declared file sizes.";
 const VOICE_IMPORT_FAILED_FILE_MESSAGE = "Couldn't import this Custom Voice.";
+const MAX_CUSTOM_VOICE_IMPORT_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
 
 class VoiceImportRejection extends Error {}
 
@@ -411,8 +414,14 @@ function readVoiceArchiveEntry(
         }
         chunks.push(Buffer.from(chunk));
       });
-      stream.on("error", () => {
-        finish(rejectVoiceImport(VOICE_ARCHIVE_CORRUPT_MESSAGE));
+      stream.on("error", (error: Error) => {
+        finish(
+          rejectVoiceImport(
+            /too many bytes in the stream|not enough bytes in the stream/i.test(error.message)
+              ? VOICE_ARCHIVE_SIZE_MISMATCH_MESSAGE
+              : VOICE_ARCHIVE_CORRUPT_MESSAGE,
+          ),
+        );
       });
       stream.on("end", () => {
         if (total !== entry.uncompressedSize) {
@@ -505,6 +514,19 @@ function parseVoiceArchiveMetadata(metadataBytes: Buffer): CustomVoice {
   return CustomVoiceSchema.parse(voiceFields);
 }
 
+function validateArchiveTimestamps(voice: CustomVoice): void {
+  const maxAllowedMs = Date.now() + MAX_CUSTOM_VOICE_IMPORT_FUTURE_SKEW_MS;
+  for (const timestamp of [voice.createdAt, voice.updatedAt]) {
+    const parsed = Date.parse(timestamp);
+    if (!Number.isFinite(parsed)) {
+      throw rejectVoiceImport(VOICE_ARCHIVE_INVALID_METADATA_MESSAGE);
+    }
+    if (parsed > maxAllowedMs) {
+      throw rejectVoiceImport(VOICE_ARCHIVE_FUTURE_TIMESTAMP_MESSAGE);
+    }
+  }
+}
+
 async function readCustomVoiceArchive(
   archivePath: string,
 ): Promise<{ voice: CustomVoice; audioBytes: Uint8Array }> {
@@ -540,19 +562,22 @@ async function readCustomVoiceArchive(
     if (!audioBuffer) {
       throw rejectVoiceImport(VOICE_ARCHIVE_MISSING_AUDIO_MESSAGE);
     }
-    const voice = parseVoiceArchiveMetadata(metadataBytes);
+    const metadataVoice = parseVoiceArchiveMetadata(metadataBytes);
+    validateArchiveTimestamps(metadataVoice);
     const audioBytes = new Uint8Array(
       audioBuffer.buffer,
       audioBuffer.byteOffset,
       audioBuffer.byteLength,
     );
+    let durationSec: number;
     try {
-      validateCustomVoiceWav(audioBytes);
+      durationSec = validateCustomVoiceWav(audioBytes).durationSec;
     } catch (error) {
       throw rejectVoiceImport(
         error instanceof Error ? error.message : "The reference audio in this archive is invalid.",
       );
     }
+    const voice = CustomVoiceSchema.parse({ ...metadataVoice, durationSec });
     return { voice, audioBytes };
   } catch (error) {
     throw mapVoiceArchiveReadError(error);

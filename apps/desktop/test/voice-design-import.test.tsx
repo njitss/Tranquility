@@ -247,6 +247,42 @@ describe("VoiceDesignView Custom Voice import", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("shows import feedback even when Saved Voices is collapsed", async () => {
+    const importCustomVoices = vi.fn(
+      async (): Promise<CustomVoiceImportResult> => ({
+        status: "completed",
+        outcomes: [
+          {
+            status: "imported",
+            fileName: "Collapsed.zip",
+            voiceId: "collapsed-voice",
+            voiceName: "Collapsed Voice",
+          },
+        ],
+      }),
+    );
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        importCustomVoices,
+      },
+    });
+
+    renderVoiceDesign(bridge);
+    await screen.findByRole("button", { name: "Import Voice" });
+    const toggle = screen.getByRole("button", { name: "SAVED VOICES" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Import Voice" }));
+    });
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("“Collapsed Voice” was imported from “Collapsed.zip”.");
+    expect(status).not.toHaveAttribute("hidden");
+  });
+
   it("refreshes Saved Voices when the Library changes in another window", async () => {
     const initial = createTestCustomVoice({ id: "voice-1", name: "First Voice" });
     const synced = createTestCustomVoice({ id: "voice-2", name: "Synced Voice" });

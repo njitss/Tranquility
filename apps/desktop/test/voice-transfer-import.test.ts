@@ -108,6 +108,16 @@ describe("Custom Voice archive import", () => {
     expect(stored?.deletedAt).toBeNull();
     expect(blobStore.hasVoice(audioSha)).toBe(true);
 
+    const exported = repo.exportSyncRecords();
+    expect(exported.voices).toContainEqual(
+      expect.objectContaining({
+        id: "shared-voice",
+        createdAt: "2026-12-15T08:00:00.000Z",
+        updatedAt: "2026-12-16T09:30:00.000Z",
+        audioSha256: audioSha,
+      }),
+    );
+
     const projectedVoice = CustomVoiceSchema.parse(
       JSON.parse(readFileSync(join(voicesDir, "shared-voice", "voice.json"), "utf-8")),
     );

@@ -202,6 +202,38 @@ describe("@tranquility/shared custom voices contracts", () => {
     }
   });
 
+  it("requires ISO timestamp offsets and finite positive durations for Custom Voices", () => {
+    const base = {
+      id: "voice-timestamps",
+      name: "Timestamp Voice",
+      language: "en",
+      source: "designed",
+      orbPalette: "sage",
+      orbSeed: 4.25,
+      durationSec: 5.5,
+      createdAt: "2026-12-17T12:00:00.000Z",
+      updatedAt: "2026-12-17T12:00:00.000Z",
+    };
+    expect(
+      CustomVoiceSchema.parse({
+        ...base,
+        createdAt: "2026-12-17T12:00:00+02:00",
+        updatedAt: "2026-12-17T12:00:00+02:00",
+      }).createdAt,
+    ).toBe("2026-12-17T12:00:00+02:00");
+
+    for (const invalid of [
+      { createdAt: "not-a-date" },
+      { updatedAt: "not-a-date" },
+      { createdAt: "" },
+      { updatedAt: "2026-12-17" },
+      { durationSec: Number.POSITIVE_INFINITY },
+      { durationSec: Number.NaN },
+    ]) {
+      expect(() => CustomVoiceSchema.parse({ ...base, ...invalid })).toThrow();
+    }
+  });
+
   it("validates portable Custom Voice archive metadata and export results", () => {
     expect(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION).toBe(1);
     expect(CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME).toBe("voice.json");
@@ -248,6 +280,9 @@ describe("@tranquility/shared custom voices contracts", () => {
       { formatVersion: 1, createdWith: undefined },
       { formatVersion: 1, createdWith: { providerId: "provider" } },
       { formatVersion: 1, id: "../escape" },
+      { formatVersion: 1, createdAt: "not-a-date" },
+      { formatVersion: 1, updatedAt: "not-a-date" },
+      { formatVersion: 1, durationSec: Number.POSITIVE_INFINITY },
       { formatVersion: 1, extra: true },
     ]) {
       expect(() => CustomVoiceArchiveMetadataSchema.parse({ ...metadata, ...invalid })).toThrow();
