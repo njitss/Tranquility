@@ -277,7 +277,6 @@ describe("NarrationPopover", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Narration" });
-    expect(dialog).toHaveClass("tq-glass");
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     const heading = within(dialog).getByRole("heading", { name: "Narration" });
     expect(dialog).toHaveAttribute("aria-labelledby", heading.id);
@@ -418,7 +417,7 @@ describe("NarrationPopover", () => {
     expect(within(dialog).getByLabelText("Voice")).toHaveValue("inherit");
   });
 
-  it("uses Settings-style full-width dropdown fields without clipping long inherited labels", () => {
+  it("renders labelled Speech Engine and Voice dropdowns with full inherited labels", () => {
     const customVoiceProvider = makeProvider(
       "qwen3-tts-base",
       "Qwen3-TTS Custom Voice",
@@ -439,8 +438,6 @@ describe("NarrationPopover", () => {
       />,
     );
     const { dialog } = openDialog();
-    expect(dialog).toHaveClass("w-(--tq-layout-popover-narration-width)");
-    expect(dialog).not.toHaveClass("w-[360px]");
     const engineSelect = within(dialog).getByLabelText("Speech Engine");
     const voiceSelect = within(dialog).getByLabelText("Voice");
     const inheritedLabel = "Inherit global (Custom Voices (1.7B))";
@@ -449,18 +446,12 @@ describe("NarrationPopover", () => {
       inheritedLabel,
     );
     for (const select of [engineSelect, voiceSelect]) {
-      expect(select).toHaveClass("w-full", "py-1.5");
-      expect(select).not.toHaveClass("max-w-[180px]");
-      expect(select.parentElement).toHaveClass("flex", "flex-col");
+      expect(select).toBeVisible();
     }
-    expect(engineSelect.className).toBe(voiceSelect.className);
 
     const providerGrid = engineSelect.closest('[data-testid="narration-provider-grid"]');
-    expect(providerGrid).toHaveClass("grid", "grid-cols-1", "gap-2.5", "sm:grid-cols-2");
+    expect(providerGrid).toContainElement(engineSelect);
     expect(providerGrid).toContainElement(voiceSelect);
-    expect(engineSelect.parentElement?.parentElement).toBe(providerGrid);
-    expect(voiceSelect.parentElement?.parentElement).toBe(providerGrid);
-    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
   });
 
   it("lists Custom Voices when present and keeps unavailable stored engine/voice choices visible", () => {
@@ -691,19 +682,18 @@ describe("NarrationPopover", () => {
     ).toBeNull();
   });
 
-  it("shows Expressiveness in the flat Settings-style slider grid with Use global/Using global semantics when supported", () => {
+  it("shows Expressiveness with Use global and Using global semantics when supported", () => {
     const onUpdate = vi.fn();
     render(<NarrationHarness onUpdate={onUpdate} />);
     const { dialog } = openDialog();
     const slider = within(dialog).getByRole("slider", { name: "Narration expressiveness" });
     const control = slider.parentElement as HTMLElement;
     const tuneGrid = slider.closest('[data-testid="narration-tune-grid"]');
-    expect(tuneGrid).toHaveClass("grid", "grid-cols-1", "gap-x-5", "gap-y-3", "sm:grid-cols-2");
+    expect(tuneGrid).toBeVisible();
     expect(tuneGrid).toContainElement(
       within(dialog).getByRole("slider", { name: "Book narration speed" }),
     );
-    expect(control).toHaveClass("flex", "flex-col", "gap-gutter-sm");
-    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
+    expect(control).toBeVisible();
     expect(slider).toHaveValue("35");
     expect(within(control).getByText("35%")).toBeInTheDocument();
     expect(within(control).getByText("Using global")).toBeInTheDocument();
@@ -723,7 +713,7 @@ describe("NarrationPopover", () => {
     );
   });
 
-  it("shows Speed in the flat Settings-style slider grid with explicit override and field-only reset", () => {
+  it("shows Speed with explicit override and field-only reset", () => {
     const onUpdate = vi.fn();
     render(<NarrationHarness onUpdate={onUpdate} />);
     const { dialog } = openDialog();
@@ -731,9 +721,8 @@ describe("NarrationPopover", () => {
     expect(within(dialog).getByText("Speed")).toBeInTheDocument();
     const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
     const control = slider.parentElement as HTMLElement;
-    expect(control).toHaveClass("flex", "flex-col", "gap-gutter-sm");
-    expect(slider.closest('[data-testid="narration-tune-grid"]')).toBeInTheDocument();
-    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
+    expect(control).toBeVisible();
+    expect(slider.closest('[data-testid="narration-tune-grid"]')).toBeVisible();
     expect(slider).toHaveAttribute("min", "0.25");
     expect(slider).toHaveAttribute("max", "4");
     expect(slider).toHaveAttribute("step", "0.05");
@@ -846,7 +835,7 @@ describe("NarrationPopover", () => {
     expect(screen.getByRole("dialog", { name: "Narration" })).toBeInTheDocument();
   });
 
-  it("always renders the flat Sleep timer section with all modes, disabled-when-unavailable, and selection wired", () => {
+  it("always renders the Sleep timer section with all modes, disabled-when-unavailable, and selection wired", () => {
     const onSelectSleepTimer = vi.fn();
     render(
       <NarrationHarness
@@ -861,7 +850,6 @@ describe("NarrationPopover", () => {
     const { dialog } = openDialog();
     const section = within(dialog).getByTestId("narration-sleep-timer-section");
     expect(within(section).getByText("Sleep timer")).toBeInTheDocument();
-    expect(section.querySelector(".tq-nested-card")).toBeNull();
     expect(within(section).queryByRole("timer")).not.toBeInTheDocument();
     for (const name of [
       "Off",

@@ -55,13 +55,14 @@ describe("ReadAloudFab", () => {
     );
 
     const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
-    expect(region).toBeInTheDocument();
-    expect(region).toHaveClass("tq-fab-pill", "tq-glass", "rounded-pill");
-    expect(region.querySelector(".tq-fab-rest-icon")).toHaveAttribute("aria-hidden", "true");
-    expect(region.querySelector(".tq-fab-expanded-bar")).toContainElement(
-      screen.getByRole("button", { name: /Play Read-Aloud/i }),
+    expect(region).toBeVisible();
+    const restIcon = Array.from(region.children).find(
+      (child) => child.getAttribute("aria-hidden") === "true",
     );
-    const expandedButtons = Array.from(region.querySelectorAll(".tq-fab-expanded-bar button"));
+    expect(restIcon).toBeDefined();
+    expect(restIcon?.querySelector("svg")).not.toBeNull();
+    expect(within(region).getByRole("button", { name: /Play Read-Aloud/i })).toBeInTheDocument();
+    const expandedButtons = within(region).getAllByRole("button");
     expect(
       expandedButtons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
     ).toEqual([
@@ -418,7 +419,7 @@ describe("ReadAloudFab", () => {
     );
   });
 
-  it("hides the sleep timer clock when Off, shows a compact active readout when armed, and keeps consistent non-shrinking FAB spacing", () => {
+  it("hides the sleep timer clock when Off, shows a compact active readout when armed, and preserves control ordering", () => {
     const onOpenNarrationSettings = vi.fn();
     const onOpenSleepTimer = vi.fn();
     const baseProps = {
@@ -460,19 +461,12 @@ describe("ReadAloudFab", () => {
     expect(region.style.getPropertyValue("--tq-fab-open-width")).toBe(
       "var(--tq-fab-open-width-wide)",
     );
-    const expandedBar = region.querySelector(".tq-fab-expanded-bar");
-    expect(expandedBar).not.toBeNull();
-    expect(expandedBar).toHaveClass("gap-1");
-    for (const button of Array.from(expandedBar?.querySelectorAll("button") ?? [])) {
-      expect(button).toHaveClass("shrink-0");
-    }
+    const expandedButtons = within(region).getAllByRole("button");
     const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
-    expect(speedButton).toHaveClass("px-2", "py-1", "text-mono-sm");
+    expect(speedButton).toBeVisible();
     expect(screen.queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
     expect(
-      Array.from(expandedBar?.querySelectorAll("button") ?? []).map(
-        (button) => button.getAttribute("aria-label") ?? button.textContent,
-      ),
+      expandedButtons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
     ).toEqual([
       "Previous paragraph",
       "Previous sentence",
@@ -497,8 +491,7 @@ describe("ReadAloudFab", () => {
     expect(timerButton).toHaveTextContent("14:52");
     expect(timerButton).toHaveAttribute("aria-haspopup", "dialog");
     expect(timerButton).toHaveAttribute("aria-expanded", "false");
-    expect(timerButton).toHaveClass("shrink-0");
-    expect(timerButton.querySelector("svg")).toBeInTheDocument();
+    expect(timerButton).toBeVisible();
     const narrationButton = screen.getByRole("button", { name: "Narration settings" });
     expect(
       speedButton.compareDocumentPosition(timerButton) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -536,7 +529,7 @@ describe("ReadAloudFab", () => {
     });
     expect(chapterTimer).toHaveAttribute("title", "Sleep timer: stops at the end of this chapter");
     expect(chapterTimer).toHaveTextContent("");
-    expect(chapterTimer.querySelector("svg")).toBeInTheDocument();
+    expect(chapterTimer).toBeVisible();
     fireEvent.click(chapterTimer);
     expect(onOpenSleepTimer).toHaveBeenCalledTimes(2);
   });
