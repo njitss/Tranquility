@@ -1,5 +1,4 @@
 import {
-  DEFAULT_APP_SETTINGS,
   type HealthResponse,
   type LoadModelRequest,
   type ModelStateResponse,
@@ -18,6 +17,7 @@ import {
   TTSQueueCoordinator,
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 function makeProvider(
   id: string,
@@ -98,7 +98,7 @@ const PROVIDERS: ProviderDescriptor[] = [
 
 async function createHarness(
   overrides: Record<string, NarrationSettings> = {},
-  settings = structuredClone(DEFAULT_APP_SETTINGS),
+  settings = createMockProviderSettings(),
   onActiveOwnerChanged?: (ownerBookId: string | null) => void,
   onEffectivePlaybackConfig?: (config: {
     speed: number;
@@ -314,7 +314,7 @@ describe("Narration Settings resolution at the main speech seam", () => {
   });
 
   it("resolves active-owner playback config with per-book speed/native-speed rules and global config when ownerless", async () => {
-    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings = createMockProviderSettings();
     settings.tts.speed = 1.2;
     settings.tts.volume = 0.8;
     const ownerChanges: Array<string | null> = [];
@@ -375,7 +375,7 @@ describe("Narration Settings resolution at the main speech seam", () => {
   });
 
   it("enriches audio frames with session playback metadata and buffers early frames until the speak response maps the session", async () => {
-    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings = createMockProviderSettings();
     settings.tts.speed = 1.2;
     settings.tts.volume = 0.8;
     const playbackConfigs: Array<{

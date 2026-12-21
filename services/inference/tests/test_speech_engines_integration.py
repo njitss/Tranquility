@@ -155,12 +155,19 @@ def test_default_registry_registers_kokoro_first_in_live_mode_and_mock_in_mock_m
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     live_cfg = WorkerConfig(host="127.0.0.1", port=8765, auth_token="live-token", mock_mode=False)
-    live_ids = [p.id for p in create_default_registry(live_cfg).list_tts()]
-    assert live_ids == ["kokoro-tts", "qwen3-tts", "qwen3-tts-base", "apple-tts", "mock-tts"]
+    live_registry = create_default_registry(live_cfg)
+    assert [p.id for p in live_registry.list_tts()] == [
+        "kokoro-tts",
+        "qwen3-tts",
+        "qwen3-tts-base",
+        "apple-tts",
+    ]
+    assert live_registry.list_stt() == []
 
     mock_cfg = WorkerConfig(host="127.0.0.1", port=8765, auth_token="mock-token", mock_mode=True)
-    mock_ids = [p.id for p in create_default_registry(mock_cfg).list_tts()]
-    assert mock_ids == ["mock-tts"]
+    mock_registry = create_default_registry(mock_cfg)
+    assert [p.id for p in mock_registry.list_tts()] == ["mock-tts"]
+    assert [p.id for p in mock_registry.list_stt()] == ["mock-stt"]
 
     monkeypatch.delenv("TRANQUILITY_MOCK_MODE", raising=False)
     monkeypatch.setenv("TRANQUILITY_INFERENCE_MOCK", "1")

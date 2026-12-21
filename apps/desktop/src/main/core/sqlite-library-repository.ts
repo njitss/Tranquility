@@ -10,6 +10,7 @@ import {
   type Bookmark,
   type Chapter,
   type Collection,
+  type CollectionIcon,
   type CreateBookmarkInput,
   CreateBookmarkInputSchema,
   type CreateCollectionInput,
@@ -103,11 +104,11 @@ import {
   normalizePronunciationKey,
   normalizePronunciationPhrase,
   normalizePronunciationRespelling,
+  parseStoredCollectionIcon,
   pronunciationEntryId,
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
-import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { type ParsedEpubDirectory, parseEpubDirectory, parseEpubFile } from "./epub-parser.js";
 import type {
@@ -144,6 +145,35 @@ export interface SqliteLibraryRepositoryOptions {
   dictionary?: DefinitionDictionary;
 }
 
+interface RetainedBookBlob {
+  kind: "epub" | "cover";
+  sha256: string;
+  ext?: string;
+}
+
+interface PendingBookRemovalUndo {
+  bookIds: string[];
+  bookCollectionIds: string[];
+  highlightIds: string[];
+  noteIds: string[];
+  bookmarkIds: string[];
+  pronunciationEntryIds: string[];
+  spokenPlaceIds: string[];
+  narrationSettings: Array<{
+    id: string;
+    providerId: string | null;
+    modelId: string | null;
+    voiceId: string | null;
+    speed: number | null;
+    expressiveness: number | null;
+  }>;
+  retainedBlobs: RetainedBookBlob[];
+}
+
+function parseJsonColumn(raw: string): unknown {
+  return JSON.parse(raw);
+}
+
 interface BookRow {
   id: string;
   title: string;
@@ -171,10 +201,19 @@ interface CollectionRow {
   id: string;
   name: string;
   parent_id: string | null;
+  icon_json: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
   device_id: string;
+}
+
+function parseCollectionIcon(iconJson: string | null): CollectionIcon | null {
+  return iconJson === null ? null : parseStoredCollectionIcon(parseJsonColumn(iconJson));
+}
+
+function serializeCollectionIcon(icon: CollectionIcon | null | undefined): string | null {
+  return icon ? JSON.stringify(icon) : null;
 }
 
 interface BookCollectionRow {
@@ -489,6 +528,7 @@ export class SqliteLibraryRepository
   private readonly seed?: LibrarySeedData;
   private readonly dictionary: DefinitionDictionary;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
+  private pendingBookRemovalUndo: PendingBookRemovalUndo | null = null;
 
   static async open(options: SqliteLibraryRepositoryOptions): Promise<SqliteLibraryRepository> {
     mkdirSync(options.userDataDir, { recursive: true });
@@ -568,6 +608,7 @@ export class SqliteLibraryRepository
   }
 
   close(): void {
+    this.supersedePendingBookRemoval();
     this.db.close();
   }
 
@@ -648,7 +689,7 @@ export class SqliteLibraryRepository
         currentChapterId: row.current_chapter_id,
         currentCfi: row.current_cfi,
         ...(row.resume_quote !== null ? { resumeQuote: row.resume_quote } : {}),
-        chapters: JSON.parse(row.chapters_json) as unknown,
+        chapters: parseJsonColumn(row.chapters_json),
         addedAt: row.added_at,
         lastOpenedAt: row.last_opened_at,
         updatedAt: row.updated_at,
@@ -659,6 +700,7 @@ export class SqliteLibraryRepository
         id: row.id,
         name: row.name,
         parentId: row.parent_id,
+        icon: parseCollectionIcon(row.icon_json),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -677,7 +719,7 @@ export class SqliteLibraryRepository
         id: row.id,
         bookId: row.book_id,
         color: row.color,
-        anchor: JSON.parse(row.anchor_json) as unknown,
+        anchor: parseJsonColumn(row.anchor_json),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -696,7 +738,7 @@ export class SqliteLibraryRepository
       bookmarks: bookmarkRows.map((row) => ({
         id: row.id,
         bookId: row.book_id,
-        anchor: JSON.parse(row.anchor_json) as unknown,
+        anchor: parseJsonColumn(row.anchor_json),
         label: row.label,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -838,7 +880,7 @@ export class SqliteLibraryRepository
           continue;
         }
         try {
-          this.blobStore.deleteIfUnreferenced(blob.kind, blob.sha256, false, blob.ext);
+          this.deleteBookBlobIfUnreferenced(blob.kind, blob.sha256, false, blob.ext);
         } catch {
           // Best-effort cleanup of each old local blob after a committed restore.
         }
@@ -912,11 +954,12 @@ export class SqliteLibraryRepository
         device_id = excluded.device_id
     `);
     const upsertCollection = this.db.prepare(`
-      INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         parent_id = excluded.parent_id,
+        icon_json = excluded.icon_json,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at,
@@ -1098,6 +1141,7 @@ export class SqliteLibraryRepository
           collection.id,
           collection.name,
           collection.parentId,
+          serializeCollectionIcon(collection.icon),
           collection.createdAt,
           collection.updatedAt,
           collection.deletedAt,
@@ -1223,6 +1267,7 @@ export class SqliteLibraryRepository
       this.lastTimestampMs = Math.max(this.lastTimestampMs, maxUpdatedAtMs);
     }
     if (wroteChanges) {
+      this.supersedePendingBookRemovalIfBooksActive();
       options.onCommitted?.();
     }
     return wroteChanges;
@@ -1287,11 +1332,19 @@ export class SqliteLibraryRepository
     const now = this.nowIso();
     const tx = this.db.transaction(() => {
       const insertCollection = this.db.prepare(`
-        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `);
       for (const col of seedCollections) {
-        insertCollection.run(col.id, col.name, col.parentId, col.createdAt, now, this.deviceId);
+        insertCollection.run(
+          col.id,
+          col.name,
+          col.parentId,
+          serializeCollectionIcon(col.icon),
+          col.createdAt,
+          now,
+          this.deviceId,
+        );
       }
 
       const insertBook = this.db.prepare(`
@@ -1442,6 +1495,7 @@ export class SqliteLibraryRepository
       id: row.id,
       name: row.name,
       parentId: effectiveParentIds.get(row.id) ?? null,
+      icon: parseCollectionIcon(row.icon_json),
       createdAt: row.created_at,
     };
   }
@@ -1642,30 +1696,35 @@ export class SqliteLibraryRepository
     }
     const id = `col-${randomUUID()}`;
     const now = this.nowIso();
+    const icon = parsed.icon ?? null;
     this.db
       .prepare(`
-        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, icon_json, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `)
-      .run(id, parsed.name, parentId, now, now, this.deviceId);
+      .run(id, parsed.name, parentId, serializeCollectionIcon(icon), now, now, this.deviceId);
     return {
       id,
       name: parsed.name,
       parentId,
+      icon,
       createdAt: now,
     };
   }
 
-  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+  async updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
     const parsed = UpdateCollectionInputSchema.parse(input);
-    this.requireActiveCollectionRow(collectionId);
+    const existing = this.requireActiveCollectionRow(collectionId);
     const now = this.nowIso();
+    const name = parsed.name ?? existing.name;
+    const iconJson =
+      parsed.icon !== undefined ? serializeCollectionIcon(parsed.icon) : existing.icon_json;
 
     this.db
       .prepare(
-        "UPDATE collections SET name = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        "UPDATE collections SET name = ?, icon_json = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
       )
-      .run(parsed.name, now, this.deviceId, collectionId);
+      .run(name, iconJson, now, this.deviceId, collectionId);
 
     return this.getCleanCollection(collectionId);
   }
@@ -1860,7 +1919,7 @@ export class SqliteLibraryRepository
               "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
             )
             .get(newCoverBlob.sha256, newCoverBlob.ext) as { cnt: number };
-          this.blobStore.deleteIfUnreferenced(
+          this.deleteBookBlobIfUnreferenced(
             "cover",
             newCoverBlob.sha256,
             refRow.cnt > 0,
@@ -1881,12 +1940,7 @@ export class SqliteLibraryRepository
             "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
           )
           .get(row.cover_sha256, row.cover_ext) as { cnt: number };
-        this.blobStore.deleteIfUnreferenced(
-          "cover",
-          row.cover_sha256,
-          refRow.cnt > 0,
-          row.cover_ext,
-        );
+        this.deleteBookBlobIfUnreferenced("cover", row.cover_sha256, refRow.cnt > 0, row.cover_ext);
       } catch {
         // The metadata update is already committed; leave orphan cleanup best-effort.
       }
@@ -1930,12 +1984,13 @@ export class SqliteLibraryRepository
         .run(now, now, this.deviceId, bookId);
     });
     tx();
+    this.supersedePendingBookRemoval();
 
     if (bookRow.epub_sha256) {
       const refRow = this.db
         .prepare("SELECT COUNT(*) AS cnt FROM books WHERE epub_sha256 = ? AND deleted_at IS NULL")
         .get(bookRow.epub_sha256) as { cnt: number };
-      this.blobStore.deleteIfUnreferenced("epub", bookRow.epub_sha256, refRow.cnt > 0);
+      this.deleteBookBlobIfUnreferenced("epub", bookRow.epub_sha256, refRow.cnt > 0);
     }
 
     if (bookRow.cover_sha256 && bookRow.cover_ext) {
@@ -1944,12 +1999,288 @@ export class SqliteLibraryRepository
           "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
         )
         .get(bookRow.cover_sha256, bookRow.cover_ext) as { cnt: number };
-      this.blobStore.deleteIfUnreferenced(
+      this.deleteBookBlobIfUnreferenced(
         "cover",
         bookRow.cover_sha256,
         refRow.cnt > 0,
         bookRow.cover_ext,
       );
+    }
+  }
+
+  async removeBooks(bookIds: readonly string[]): Promise<void> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    if (uniqueBookIds.length === 0) {
+      return;
+    }
+    const now = this.nowIso();
+
+    const tx = this.db.transaction((): PendingBookRemovalUndo => {
+      const bookRows = uniqueBookIds.map((bookId) => this.requireActiveBookRow(bookId));
+      const collectActiveIds = (table: string, bookId: string): string[] =>
+        (
+          this.db
+            .prepare(`SELECT id FROM ${table} WHERE book_id = ? AND deleted_at IS NULL`)
+            .all(bookId) as Array<{ id: string }>
+        ).map((row) => row.id);
+      const tableIds: Record<string, string[]> = {
+        book_collections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        pronunciation_entries: [],
+        spoken_places: [],
+      };
+      const listNarration = this.db.prepare(`
+        SELECT id, provider_id, model_id, voice_id, speed, expressiveness
+        FROM narration_settings WHERE book_id = ? AND deleted_at IS NULL
+      `);
+      const narrationSettings: PendingBookRemovalUndo["narrationSettings"] = [];
+      for (const bookId of uniqueBookIds) {
+        for (const table of Object.keys(tableIds)) {
+          tableIds[table]?.push(...collectActiveIds(table, bookId));
+        }
+        const narrationRow = listNarration.get(bookId) as
+          | {
+              id: string;
+              provider_id: string | null;
+              model_id: string | null;
+              voice_id: string | null;
+              speed: number | null;
+              expressiveness: number | null;
+            }
+          | undefined;
+        if (narrationRow) {
+          narrationSettings.push({
+            id: narrationRow.id,
+            providerId: narrationRow.provider_id,
+            modelId: narrationRow.model_id,
+            voiceId: narrationRow.voice_id,
+            speed: narrationRow.speed,
+            expressiveness: narrationRow.expressiveness,
+          });
+        }
+      }
+
+      const markBook = this.db.prepare(
+        "UPDATE books SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+      );
+      for (const bookId of uniqueBookIds) {
+        markBook.run(now, now, this.deviceId, bookId);
+      }
+      for (const table of Object.keys(tableIds)) {
+        const markDependent = this.db.prepare(
+          `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE book_id = ? AND deleted_at IS NULL`,
+        );
+        for (const bookId of uniqueBookIds) {
+          markDependent.run(now, now, this.deviceId, bookId);
+        }
+      }
+      const markNarration = this.db.prepare(`
+        UPDATE narration_settings
+        SET provider_id = NULL, model_id = NULL, voice_id = NULL, speed = NULL,
+            expressiveness = NULL, deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE book_id = ? AND deleted_at IS NULL
+      `);
+      for (const bookId of uniqueBookIds) {
+        markNarration.run(now, now, this.deviceId, bookId);
+      }
+
+      return {
+        bookIds: uniqueBookIds,
+        bookCollectionIds: tableIds.book_collections ?? [],
+        highlightIds: tableIds.highlights ?? [],
+        noteIds: tableIds.notes ?? [],
+        bookmarkIds: tableIds.bookmarks ?? [],
+        pronunciationEntryIds: tableIds.pronunciation_entries ?? [],
+        spokenPlaceIds: tableIds.spoken_places ?? [],
+        narrationSettings,
+        retainedBlobs: this.collectRetainedBlobs(bookRows),
+      };
+    });
+    const nextUndo = tx();
+    const previousUndo = this.pendingBookRemovalUndo;
+    this.pendingBookRemovalUndo = nextUndo;
+    if (previousUndo) {
+      this.cleanupRetainedBlobs(
+        previousUndo.retainedBlobs,
+        new Set(nextUndo.retainedBlobs.map((blob) => this.retainedBlobKey(blob))),
+      );
+    }
+  }
+
+  async undoLastBookRemoval(): Promise<Book[]> {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return [];
+    }
+    const now = this.nowIso();
+    const tx = this.db.transaction(() => {
+      const restoreBook = this.db.prepare(
+        "UPDATE books SET deleted_at = NULL, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NOT NULL",
+      );
+      for (const bookId of pending.bookIds) {
+        if (restoreBook.run(now, this.deviceId, bookId).changes !== 1) {
+          throw new Error(`Book not found: ${bookId}`);
+        }
+      }
+      const restoreDependent = (table: string, ids: readonly string[]) => {
+        const statement = this.db.prepare(
+          `UPDATE ${table} SET deleted_at = NULL, updated_at = ?, device_id = ? WHERE id = ?`,
+        );
+        for (const id of ids) {
+          if (statement.run(now, this.deviceId, id).changes !== 1) {
+            throw new Error(`Unable to restore ${table} record: ${id}`);
+          }
+        }
+      };
+      restoreDependent("book_collections", pending.bookCollectionIds);
+      restoreDependent("highlights", pending.highlightIds);
+      restoreDependent("notes", pending.noteIds);
+      restoreDependent("bookmarks", pending.bookmarkIds);
+      restoreDependent("pronunciation_entries", pending.pronunciationEntryIds);
+      restoreDependent("spoken_places", pending.spokenPlaceIds);
+      const restoreNarration = this.db.prepare(`
+        UPDATE narration_settings
+        SET provider_id = ?, model_id = ?, voice_id = ?, speed = ?, expressiveness = ?,
+            deleted_at = NULL, updated_at = ?, device_id = ?
+        WHERE id = ?
+      `);
+      for (const settings of pending.narrationSettings) {
+        if (
+          restoreNarration.run(
+            settings.providerId,
+            settings.modelId,
+            settings.voiceId,
+            settings.speed,
+            settings.expressiveness,
+            now,
+            this.deviceId,
+            settings.id,
+          ).changes !== 1
+        ) {
+          throw new Error(`Unable to restore narration settings: ${settings.id}`);
+        }
+      }
+    });
+    tx();
+    const restoredBooks = pending.bookIds.map((bookId) =>
+      this.toBook(this.requireActiveBookRow(bookId)),
+    );
+    this.pendingBookRemovalUndo = null;
+    return restoredBooks;
+  }
+
+  private collectRetainedBlobs(bookRows: readonly BookRow[]): RetainedBookBlob[] {
+    const blobs = new Map<string, RetainedBookBlob>();
+    for (const row of bookRows) {
+      if (row.epub_sha256) {
+        const blob: RetainedBookBlob = { kind: "epub", sha256: row.epub_sha256 };
+        blobs.set(this.retainedBlobKey(blob), blob);
+      }
+      if (row.cover_sha256 && row.cover_ext) {
+        const blob: RetainedBookBlob = {
+          kind: "cover",
+          sha256: row.cover_sha256,
+          ext: row.cover_ext,
+        };
+        blobs.set(this.retainedBlobKey(blob), blob);
+      }
+    }
+    return [...blobs.values()];
+  }
+
+  private retainedBlobKey(blob: RetainedBookBlob): string {
+    return blob.kind === "epub" ? `epub:${blob.sha256}` : `cover:${blob.sha256}:${blob.ext ?? ""}`;
+  }
+
+  private isRetainedByPendingBookRemoval(
+    kind: "epub" | "cover",
+    sha256: string,
+    ext?: string,
+  ): boolean {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return false;
+    }
+    const key = kind === "epub" ? `epub:${sha256}` : `cover:${sha256}:${ext ?? ""}`;
+    return pending.retainedBlobs.some((blob) => this.retainedBlobKey(blob) === key);
+  }
+
+  private deleteBookBlobIfUnreferenced(
+    kind: "epub" | "cover",
+    sha256: string,
+    isReferencedByActiveBooks: boolean,
+    ext?: string,
+  ): void {
+    const isRetained = this.isRetainedByPendingBookRemoval(kind, sha256, ext);
+    this.blobStore.deleteIfUnreferenced(kind, sha256, isReferencedByActiveBooks || isRetained, ext);
+  }
+
+  private supersedePendingBookRemovalIfBooksActive(): void {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return;
+    }
+    const bookActive = this.db.prepare("SELECT deleted_at FROM books WHERE id = ?");
+    const restored = pending.bookIds.some((bookId) => {
+      const row = bookActive.get(bookId) as { deleted_at: string | null } | undefined;
+      return row?.deleted_at === null;
+    });
+    if (restored) {
+      this.supersedePendingBookRemoval();
+    }
+  }
+
+  private supersedePendingBookRemovalIfBooksRestored(bookIds: readonly string[]): void {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return;
+    }
+    const restoredIds = new Set(bookIds);
+    if (pending.bookIds.some((bookId) => restoredIds.has(bookId))) {
+      this.supersedePendingBookRemoval();
+    }
+  }
+
+  private supersedePendingBookRemoval(): void {
+    const previous = this.pendingBookRemovalUndo;
+    this.pendingBookRemovalUndo = null;
+    if (previous) {
+      this.cleanupRetainedBlobs(previous.retainedBlobs, new Set());
+    }
+  }
+
+  private cleanupRetainedBlobs(
+    blobs: readonly RetainedBookBlob[],
+    keepKeys: ReadonlySet<string>,
+  ): void {
+    for (const blob of blobs) {
+      if (keepKeys.has(this.retainedBlobKey(blob))) {
+        continue;
+      }
+      try {
+        if (blob.kind === "epub") {
+          const refRow = this.db
+            .prepare(
+              "SELECT COUNT(*) AS cnt FROM books WHERE epub_sha256 = ? AND deleted_at IS NULL",
+            )
+            .get(blob.sha256) as { cnt: number };
+          this.blobStore.deleteIfUnreferenced("epub", blob.sha256, refRow.cnt > 0);
+        } else {
+          if (!blob.ext) {
+            continue;
+          }
+          const refRow = this.db
+            .prepare(
+              "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
+            )
+            .get(blob.sha256, blob.ext) as { cnt: number };
+          this.blobStore.deleteIfUnreferenced("cover", blob.sha256, refRow.cnt > 0, blob.ext);
+        }
+      } catch {
+        // Superseded blob cleanup is best-effort and must never break a newer undo.
+      }
     }
   }
 
@@ -3065,6 +3396,7 @@ export class SqliteLibraryRepository
           existing.id,
         );
       const restored = this.requireActiveBookRow(existing.id);
+      this.supersedePendingBookRemovalIfBooksRestored([existing.id]);
       return ImportEpubResultSchema.parse({
         status: "restored",
         book: this.toBook(restored),
