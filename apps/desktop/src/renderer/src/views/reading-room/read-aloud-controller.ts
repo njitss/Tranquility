@@ -93,6 +93,13 @@ export interface ReadingRoomReadAloudControllerOptions {
 
 const LOOKAHEAD_WINDOW = 4;
 
+interface LoadedReadAloudSection {
+  sectionIndex: number;
+  sentences: ReadAloudSentence[];
+  language: string | undefined;
+  fromLiveDocument: boolean;
+}
+
 function findPreviousParagraphStartIndex(
   sentences: readonly ReadAloudSentence[],
   currentIndex: number,
@@ -583,18 +590,14 @@ export class ReadingRoomReadAloudController {
   private async loadNextNonEmptySection(
     startIndex: number,
     navigateIfFollowing: boolean,
-  ): Promise<{
-    sectionIndex: number;
-    sentences: ReadAloudSentence[];
-    language: string | undefined;
-  } | null> {
+  ): Promise<LoadedReadAloudSection | null> {
     const total = this.reader.getSectionCount();
     for (let idx = startIndex; idx < total; idx += 1) {
       try {
-        const loaded =
-          navigateIfFollowing && this.autoFollow
-            ? await this.reader.goToSection(idx)
-            : await this.reader.loadSectionDocument(idx);
+        const viaNavigation = navigateIfFollowing && this.autoFollow;
+        const loaded = viaNavigation
+          ? await this.reader.goToSection(idx)
+          : await this.reader.loadSectionDocument(idx);
         if (!loaded) {
           continue;
         }
@@ -604,6 +607,7 @@ export class ReadingRoomReadAloudController {
             sectionIndex: idx,
             sentences,
             language: this.resolveSectionLanguage(loaded.language),
+            fromLiveDocument: viaNavigation,
           };
         }
       } catch {
@@ -1629,18 +1633,32 @@ export class ReadingRoomReadAloudController {
                 return;
               }
             }
-            if (this.autoFollow) {
-              try {
-                await this.reader.goToSection(next.sectionIndex);
-              } catch {
-                // Best-effort auto-follow navigation; speech can continue from loaded sentences.
-              }
-              if (this.disposed || this.runToken !== token) {
-                return;
+          }
+          let sentences = next.sentences;
+          let language = next.language;
+          if (!next.fromLiveDocument && this.autoFollow) {
+            let navigated: { doc: Document; language?: string | null } | null = null;
+            try {
+              navigated = await this.reader.goToSection(next.sectionIndex);
+            } catch {
+              // Best-effort auto-follow navigation; speech can continue from probed sentences.
+            }
+            if (this.disposed || this.runToken !== token) {
+              return;
+            }
+            if (navigated) {
+              const fresh = this.extractForSection(
+                next.sectionIndex,
+                navigated.doc,
+                navigated.language,
+              );
+              if (fresh.length > 0) {
+                sentences = fresh;
+                language = this.resolveSectionLanguage(navigated.language ?? next.language);
               }
             }
           }
-          await this.startFromSentenceList(next.sectionIndex, next.sentences, 0, next.language);
+          await this.startFromSentenceList(next.sectionIndex, sentences, 0, language);
         })
         .catch(() => {
           if (!this.disposed && this.runToken === token) {

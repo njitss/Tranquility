@@ -2,111 +2,20 @@
 import type {
   Chapter,
   EpubCfi,
-  OverlayViewState,
   ReadAloudActiveChapterRequest,
   ReadAloudChapterBoundaryRequest,
   ReadAloudChapterBoundaryResult,
   SpokenPlace,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveReadAloudChapterForSection } from "../src/renderer/src/views/reading-room/read-aloud-chapters.js";
+import { ReadingRoomReadAloudController } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
 import {
-  type ReadAloudReaderPort,
-  ReadingRoomReadAloudController,
-} from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
-
-function makeDoc(html: string): Document {
-  const doc = document.implementation.createHTMLDocument("Section");
-  doc.documentElement.lang = "en";
-  doc.body.innerHTML = html;
-  return doc;
-}
-
-function createFakeReaderPort(sections: string[]) {
-  const docs = sections.map(makeDoc);
-  let currentIndex = 0;
-  const port: ReadAloudReaderPort = {
-    getCurrentSection: () => {
-      const doc = docs[currentIndex];
-      if (!doc) {
-        return null;
-      }
-      return {
-        index: currentIndex,
-        doc,
-        language: "en",
-        totalSections: docs.length,
-        visibleRange: null,
-      };
-    },
-    getSectionCount: () => docs.length,
-    getBookLanguage: () => "en",
-    getCfiForRange: (sectionIndex, range) =>
-      `epubcfi(/6/${(sectionIndex + 1) * 2}!/4/${range.startOffset}:${range.endOffset})`,
-    setTransientHighlight: () => {},
-    clearTransientHighlight: () => {},
-    scrollToRange: async (sectionIndex) => {
-      currentIndex = sectionIndex;
-    },
-    goToSection: async (sectionIndex) => {
-      const doc = docs[sectionIndex];
-      if (!doc) {
-        return null;
-      }
-      currentIndex = sectionIndex;
-      return { index: sectionIndex, doc, language: "en" };
-    },
-    loadSectionDocument: async (sectionIndex) => {
-      const doc = docs[sectionIndex];
-      return doc ? { doc, language: "en" } : null;
-    },
-    persistProgress: () => {},
-  };
-  return port;
-}
-
-function createFakeTtsPort() {
-  const speakCalls: TTSSpeakRequest[] = [];
-  const controlCalls: TTSControlRequest[] = [];
-  let counter = 0;
-  return {
-    speakCalls,
-    controlCalls,
-    speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
-      speakCalls.push(req);
-      const sessionId =
-        req.policy === "append" && req.session_id ? req.session_id : `sess-${++counter}`;
-      return { session_id: sessionId, sentence_count: 1, status: "started" };
-    },
-    controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => {
-      controlCalls.push(req);
-      return {
-        session_id: req.session_id ?? "sess-1",
-        status:
-          req.action === "pause" ? "paused" : req.action === "resume" ? "speaking" : "cancelled",
-        sentence_index: 0,
-      };
-    },
-  };
-}
-
-function overlayState(overrides: Partial<OverlayViewState>): OverlayViewState {
-  return {
-    phase: "idle",
-    subtitle: null,
-    sessionId: null,
-    ownerBookId: null,
-    sentenceIndex: null,
-    totalSentences: null,
-    activeWord: null,
-    errorMessage: null,
-    ...overrides,
-  };
-}
+  createFakeReaderPort,
+  createFakeTtsPort,
+  flushPromises,
+  overlayState,
+} from "./helpers/read-aloud-controller-fixtures.js";
 
 function makeChapter(id: string, order: number): Chapter {
   return {
@@ -118,12 +27,6 @@ function makeChapter(id: string, order: number): Chapter {
     parentChapterId: null,
     pages: [{ pageNumber: order + 1, cfi: "epubcfi(/6/2!/4/2/1:0)" as EpubCfi, paragraphs: [id] }],
   };
-}
-
-async function flushPromises(): Promise<void> {
-  for (let i = 0; i < 20; i += 1) {
-    await Promise.resolve();
-  }
 }
 
 class FakeSpokenPlacePort {
@@ -209,7 +112,7 @@ describe("ReadingRoomReadAloudController sleep timer chapter signals", () => {
     spokenPlace?: FakeSpokenPlacePort;
   }) {
     vi.useFakeTimers();
-    const reader = createFakeReaderPort(options.sections);
+    const reader = createFakeReaderPort(options.sections.map((html) => ({ html })));
     const tts = createFakeTtsPort();
     const activeChapters: ReadAloudActiveChapterRequest[] = [];
     const boundaries: ReadAloudChapterBoundaryRequest[] = [];
@@ -221,7 +124,7 @@ describe("ReadingRoomReadAloudController sleep timer chapter signals", () => {
     );
     const controller = new ReadingRoomReadAloudController({
       bookId: "book-1",
-      reader,
+      reader: reader.port,
       tts,
       ...(options.spokenPlace ? { spokenPlace: options.spokenPlace } : {}),
       chapterPauseMs: 10,
@@ -336,6 +239,7 @@ describe("ReadingRoomReadAloudController sleep timer chapter signals", () => {
     await vi.advanceTimersByTimeAsync(10);
     await flushPromises();
     expect(h.boundaries).toEqual([{ chapterKey: "ch-1", sectionIndex: 0, isBookEnd: false }]);
+    expect(h.reader.goToCalls).toEqual([]);
     expect(h.tts.speakCalls).toHaveLength(1);
     expect(h.controller.getSnapshot().status).toBe("idle");
     expect(spokenPlace.saveCalls).toHaveLength(1);

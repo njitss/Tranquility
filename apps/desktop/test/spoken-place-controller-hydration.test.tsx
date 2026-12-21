@@ -66,8 +66,14 @@ describe("Reading Room Read-Aloud controller Spoken Place hydration and fallback
       expect(reader.scrolled.at(-1)).toMatchObject({
         sectionIndex: 1,
         text: "Second two.",
+        isLive: true,
       }),
     );
+    expect(reader.highlighted.at(-1)).toMatchObject({
+      sectionIndex: 1,
+      text: "Second two.",
+      isLive: true,
+    });
     controller.dispose();
   });
 
