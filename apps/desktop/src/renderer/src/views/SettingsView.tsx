@@ -1923,6 +1923,7 @@ export function SettingsView({
           onCancelRestore={handleCancelLibraryRestore}
           onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
           searchQuery={searchQuery}
+          isMacOS={bridge?.platform === "darwin"}
         />
       ) : effectiveSection === "read-aloud" ? (
         <ReadAloudSection

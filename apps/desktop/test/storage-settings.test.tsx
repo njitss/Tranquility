@@ -181,7 +181,21 @@ describe("StorageSection", () => {
     expect(within(section).getByTestId("sync-backup-panel")).not.toBeVisible();
   }, 15000);
 
-  it("shows iCloud Drive with its icon and provider copy only when detected", () => {
+  it("always shows the iCloud Drive option on macOS even when the local folder is missing", () => {
+    renderStorage({ candidates: [], isMacOS: true });
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    expect(within(iCloudOption).getByText("iCloud Drive")).toBeVisible();
+    expect(within(iCloudOption).getByText(ICLOUD_DRIVE_OPTION_DESCRIPTION)).toBeVisible();
+    expect(
+      within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }),
+    ).toBeEnabled();
+    expect(iCloudOption.querySelectorAll("svg").length).toBeGreaterThan(0);
+  });
+
+  it("shows iCloud Drive with its icon and provider copy only when detected on non-macOS", () => {
     const { unmount } = renderStorage({ candidates: CANDIDATES });
     const card = screen.getByTestId("sync-backup-card");
     const iCloudOption = within(card).getByRole("region", {
@@ -1721,6 +1735,47 @@ describe("SettingsView Storage integration", () => {
     fireEvent.change(searchInput, { target: { value: "nonexistent-storage-xyz" } });
     expect(screen.queryByTestId("storage-section")).not.toBeInTheDocument();
     expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
+  });
+
+  it("wires the platform from the bridge so macOS always shows the iCloud Drive row", async () => {
+    const mac = createSyncBridgeMock({
+      platform: "darwin",
+      detectSyncFolders: vi.fn().mockResolvedValue([]),
+    });
+    const macRender = render(
+      <SettingsView
+        bridge={mac.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(mac.bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    expect(
+      within(screen.getByTestId("sync-backup-card")).getByRole("region", {
+        name: "iCloud Drive sync option",
+      }),
+    ).toBeVisible();
+    macRender.unmount();
+
+    const nonMac = createSyncBridgeMock({
+      platform: "linux",
+      detectSyncFolders: vi.fn().mockResolvedValue([]),
+    });
+    render(
+      <SettingsView
+        bridge={nonMac.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(nonMac.bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    expect(
+      within(screen.getByTestId("sync-backup-card")).queryByRole("region", {
+        name: "iCloud Drive sync option",
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("owns the sync bridge subscription and wires connect, pause, resume, sync now, disconnect, and candidates", async () => {

@@ -93,6 +93,7 @@ export interface StorageSectionProps {
   onCancelRestore: (restoreToken: string) => Promise<void>;
   onListGoogleDriveRemoteFiles?: () => Promise<GoogleDriveRemoteFilesResult>;
   searchQuery?: string;
+  isMacOS?: boolean;
 }
 
 interface StatusPresentation {
@@ -158,6 +159,7 @@ export function StorageSection({
   onCancelRestore,
   onListGoogleDriveRemoteFiles,
   searchQuery = "",
+  isMacOS = false,
 }: StorageSectionProps) {
   const [pickerBusy, setPickerBusy] = useState(false);
   const [connectingPath, setConnectingPath] = useState<string | null>(null);
@@ -606,7 +608,7 @@ export function StorageSection({
                     aria-label="Sync providers"
                     className="m-0 flex list-none flex-col gap-1.5 p-0"
                   >
-                    {iCloudCandidate ? (
+                    {iCloudCandidate || isMacOS ? (
                       <li>
                         <SyncProviderOptionCard
                           ariaLabel="iCloud Drive sync option"
