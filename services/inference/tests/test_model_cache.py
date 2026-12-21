@@ -124,6 +124,7 @@ def test_default_snapshot_download_falls_back_to_builtin_progress_bar_without_tq
     fake_hub = types.ModuleType("huggingface_hub")
     fake_hub.snapshot_download = snapshot_download  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.utils", None)
     monkeypatch.setitem(sys.modules, "tqdm", None)
     monkeypatch.setitem(sys.modules, "tqdm.auto", None)
 
