@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Bookmark, Chapter, Highlight } from "@tranquility/shared";
+import type { Bookmark, Highlight } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import {

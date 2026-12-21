@@ -289,6 +289,11 @@ describe("@tranquility/shared contracts and fixtures", () => {
     const parsed = AppSettingsSchema.parse(loadFixture("settings.json"));
     expect(parsed).toEqual(DEFAULT_APP_SETTINGS);
     expect(parsed.general.preloadReadAloudModel).toBe(false);
+    expect(parsed.tts.providerId).toBe("kokoro-tts");
+    expect(parsed.tts.modelId).toBe("mlx-community/Kokoro-82M-bf16");
+    expect(parsed.tts.voiceId).toBe("af_heart");
+    expect(parsed.stt.providerId).toBe("apple-speech");
+    expect(parsed.stt.modelId).toBe("apple-speech");
     expect(parsed.tts.expressiveness).toBe(0.35);
     expect(() =>
       AppSettingsSchema.parse({
@@ -353,6 +358,7 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(DirectIpcChannels.WINDOW_OPEN_BOOK).toBe("tranquility:window:open-book");
     expect(DirectIpcChannels.LIBRARY_CALL).toBe("tranquility:library:call");
     expect(DirectIpcChannels.LIBRARY_CHANGED).toBe("tranquility:library:changed");
+    expect(AppRouteSchema.parse("home")).toBe("home");
     expect(AppRouteSchema.parse("library")).toBe("library");
     expect(AppRouteSchema.parse("voice-design")).toBe("voice-design");
     expect(() => AppRouteSchema.parse("settings")).toThrow();

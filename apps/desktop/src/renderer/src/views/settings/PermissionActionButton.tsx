@@ -28,7 +28,7 @@ export function PermissionActionButton({
         size="sm"
         disabled
         aria-busy="true"
-        className="gap-1 px-2 py-1 text-[11px]"
+        className="gap-1 px-2 py-1 text-ui-sm"
       >
         <Icon icon={LoaderCircle} size="xs" className="animate-spin" />
         <span>Requesting…</span>
@@ -43,7 +43,7 @@ export function PermissionActionButton({
       size="sm"
       disabled={disabled}
       onClick={onClick}
-      className="gap-1 px-2 py-1 text-[11px]"
+      className="gap-1 px-2 py-1 text-ui-sm"
     >
       {actionLabel}
     </Button>

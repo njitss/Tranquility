@@ -2,7 +2,7 @@ import { createWriteStream, mkdtempSync, rmSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { XMLParser } from "fast-xml-parser";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
@@ -243,17 +243,25 @@ async function collectDirectoryFiles(
   }
 }
 
+function requireReadableZipStream(stream: NodeJS.ReadableStream): Readable {
+  if (!(stream instanceof Readable)) {
+    throw new Error("Zip output stream is not a readable stream.");
+  }
+  return stream;
+}
+
 async function writeDeterministicZipFile(
   targetPath: string,
   entries: readonly DeterministicZipEntry[],
 ): Promise<void> {
-  const zip = new YazlZipFile();
+  const zip = Object.assign(new YazlZipFile(), { errored: false });
+  const zipOutputStream = requireReadableZipStream(zip.outputStream);
   const output = createWriteStream(targetPath, { flags: "wx", mode: 0o600 });
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const fail = (error: unknown) => {
-      (zip as unknown as { errored: boolean }).errored = true;
-      (zip.outputStream as unknown as Readable).destroy();
+      zip.errored = true;
+      zipOutputStream.destroy();
       output.destroy();
       if (settled) {
         return;
@@ -262,7 +270,7 @@ async function writeDeterministicZipFile(
       reject(archiveBuildError(error));
     };
     zip.on("error", fail);
-    const pipePromise = pipeline(zip.outputStream as unknown as Readable, output);
+    const pipePromise = pipeline(zipOutputStream, output);
     pipePromise.then(
       () => {
         if (settled) {

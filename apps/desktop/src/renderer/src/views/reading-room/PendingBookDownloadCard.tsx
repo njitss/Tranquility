@@ -19,11 +19,11 @@ export function PendingBookDownloadCard({
       aria-live="polite"
       aria-busy="true"
       aria-label="Book downloading"
-      className="flex-1 min-w-0 px-12 py-gutter-xl flex items-center justify-center"
+      className="flex-1 min-w-0 px-section py-gutter-xl flex items-center justify-center"
     >
-      <Card className="max-w-md w-full p-gutter-lg flex flex-col items-center text-center gap-3">
-        <div className="w-11 h-11 rounded-full bg-surface-container border border-outline-variant/70 flex items-center justify-center text-primary">
-          <Icon icon={LoaderCircle} size={22} className="animate-spin" aria-hidden="true" />
+      <Card className="max-w-(--tq-layout-reader-pending-download-max-width) w-full p-gutter-lg flex flex-col items-center text-center gap-3">
+        <div className="h-(--tq-layout-reader-pending-download-icon-size) w-(--tq-layout-reader-pending-download-icon-size) rounded-full bg-surface-container border border-outline-variant/70 flex items-center justify-center text-primary">
+          <Icon icon={LoaderCircle} size="xl" className="animate-spin" aria-hidden="true" />
         </div>
         <div className="flex flex-col gap-1 items-center">
           <span className="font-label text-label-sm uppercase tracking-wider font-semibold text-primary">

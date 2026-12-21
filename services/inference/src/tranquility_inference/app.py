@@ -72,15 +72,14 @@ async def _handle_client_message(
 def create_default_registry(config: WorkerConfig) -> ProviderRegistry:
     """Create the default provider registry from explicit worker configuration."""
     registry = ProviderRegistry()
-    registry.register_stt(MockSTTProvider())
     if config.mock_mode:
+        registry.register_stt(MockSTTProvider())
         registry.register_tts(MockTTSProvider())
         return registry
     registry.register_tts(KokoroTTSProvider())
     registry.register_tts(Qwen3TTSProvider())
     registry.register_tts(Qwen3TTSBaseProvider())
     registry.register_tts(AppleTTSProvider())
-    registry.register_tts(MockTTSProvider())
     return registry
 
 

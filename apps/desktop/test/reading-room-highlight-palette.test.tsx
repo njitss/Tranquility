@@ -281,7 +281,8 @@ describe("Reading Room dynamic Highlight palette integration", () => {
     expect(mark).toHaveAttribute("data-highlight-id", "hl-orphan");
     expect(mark).toHaveAttribute("data-highlight-color", "tombstoned-color");
     expect(mark.style.backgroundColor).toBe("rgba(140, 132, 121, 0.25)");
-    expect(mark.style.borderBottom).toBe("2px solid rgba(140, 132, 121, 0.65)");
+    expect(mark.style.borderColor).toBe("rgba(140, 132, 121, 0.65)");
+    expect(mark).toHaveClass("border-b-2", "border-solid");
     expect(mark).toHaveAttribute("title", "Unavailable color");
 
     fireEvent.click(within(region).getByRole("button", { name: /Annotations/i }));
