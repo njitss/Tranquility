@@ -358,12 +358,17 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   }, []);
 
-  const handleCreateCollection = async (name: string, parentId?: string | null) => {
+  const handleCreateCollection = async (
+    name: string,
+    parentId?: string | null,
+    icon?: CollectionIcon | null,
+  ) => {
     setLibraryFeedback(null);
     try {
       const created = await activeRepository.createCollection({
         name,
         ...(parentId ? { parentId } : {}),
+        ...(icon ? { icon } : {}),
       });
       setCollections((prev) => [...prev, created]);
     } catch (error) {
@@ -397,8 +402,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleRenameCollection = (collectionId: string, name: string) =>
-    updateCollection(collectionId, { name }, "Unable to rename Collection.");
+  const handleRenameCollection = (
+    collectionId: string,
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => {
+    const patch: UpdateCollectionInput = icon === undefined ? { name } : { name, icon };
+    return updateCollection(collectionId, patch, "Unable to rename Collection.");
+  };
 
   const handleUpdateCollectionIcon = (collectionId: string, icon: CollectionIcon | null) =>
     updateCollection(collectionId, { icon }, "Unable to update Collection icon.");
@@ -625,6 +636,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             onBookDragEnd={handleBookDragEnd}
             undoNotice={bookUndoNotice}
             onUndoNoticeChange={setBookUndoNotice}
+            primaryColor={resolvedAppTheme.colors.accent}
           />
         )}
       </main>

@@ -1,8 +1,9 @@
-import { Button, Card, Icon, Modal, Text, Trash2 } from "@tranquility/design-system";
+import { Button, Card, Icon, Modal, Text, Trash2, tokens } from "@tranquility/design-system";
 import type {
   Book,
   BookSortBy,
   Collection,
+  CollectionIcon,
   ImportEpubResult,
   LibraryRepository,
   UpdateBookInput,
@@ -37,6 +38,7 @@ export interface LibraryViewProps {
   onBookDragEnd?: () => void;
   undoNotice?: LibraryUndoNotice | null;
   onUndoNoticeChange?: (notice: LibraryUndoNotice | null) => void;
+  primaryColor?: string;
 }
 
 function isFocusInBookSelectionBar(): boolean {
@@ -98,6 +100,7 @@ export function LibraryView({
   onBookDragEnd,
   undoNotice: controlledUndoNotice,
   onUndoNoticeChange,
+  primaryColor = tokens.light.primary,
 }: LibraryViewProps) {
   const viewModeGroupName = useId();
   const childSectionIdPrefix = useId();
@@ -335,10 +338,16 @@ export function LibraryView({
     }
   };
 
-  const handleCreateCollection = async (name: string): Promise<Collection> => {
+  const handleCreateCollection = async (
+    name: string,
+    icon?: CollectionIcon | null,
+  ): Promise<Collection> => {
     setFeedback(null);
     try {
-      const created = await repository.createCollection({ name });
+      const created = await repository.createCollection({
+        name,
+        ...(icon ? { icon } : {}),
+      });
       if (!collectionsProp) {
         setLoadedCollections((prev) =>
           prev.some((collection) => collection.id === created.id) ? prev : [...prev, created],
@@ -749,6 +758,7 @@ export function LibraryView({
     onRemoveBook: handleRemoveBook,
     onDragStart: handleBookDragStart,
     onDragEnd: handleBookDragEnd,
+    primaryColor,
   } as const;
   const requestDeleteBooks = useCallback(() => {
     if (selectedBooks.length === 0) {
@@ -976,6 +986,7 @@ export function LibraryView({
             onAssignCollection={handleBulkAssignCollection}
             onUnassignCollection={handleBulkUnassignCollection}
             onCreateCollection={handleCreateCollection}
+            primaryColor={primaryColor}
           />
         ) : null}
         {undoNotice && !undoNotice.dismissed ? (

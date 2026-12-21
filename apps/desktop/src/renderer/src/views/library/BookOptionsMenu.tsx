@@ -7,9 +7,11 @@ import {
   PenLine,
   Popover,
   Trash2,
+  tokens,
 } from "@tranquility/design-system";
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { CollectionIconPickerModal } from "../../components/CollectionIconPickerModal.js";
 import { buildCollectionTree } from "../../lib/collection-tree.js";
 import { AddToCollectionSubmenu } from "./AddToCollectionSubmenu.js";
 import { BookDetailsModal } from "./BookDetailsModal.js";
@@ -21,9 +23,13 @@ export interface BookOptionsMenuProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection?: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
+  primaryColor?: string;
 }
 
 /**
@@ -38,11 +44,14 @@ export function BookOptionsMenu({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  primaryColor = tokens.light.primary,
 }: BookOptionsMenuProps) {
   const [open, setOpen] = useState(false);
   const [collectionMenuOpen, setCollectionMenuOpen] = useState(false);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
+  const [newCollectionIcon, setNewCollectionIcon] = useState<CollectionIcon | null>(null);
+  const [newCollectionIconPickerOpen, setNewCollectionIconPickerOpen] = useState(false);
   const [submittingCollection, setSubmittingCollection] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
   const [editDetailsOpen, setEditDetailsOpen] = useState(false);
@@ -93,12 +102,16 @@ export function BookOptionsMenu({
     setCollectionMenuOpen(false);
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const closeCollectionCreation = () => {
     restoreNewCollectionFocusRef.current = true;
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const cancelCollectionCreation = () => {
@@ -160,7 +173,7 @@ export function BookOptionsMenu({
     setSubmittingCollection(true);
     let collectionCreated = false;
     try {
-      const created = await onCreateCollection(trimmed);
+      const created = await onCreateCollection(trimmed, newCollectionIcon);
       collectionCreated = true;
       closeCollectionCreation();
       await onAssignCollection(book.id, created.id);
@@ -210,6 +223,8 @@ export function BookOptionsMenu({
         onOpenChange={handleMainOpenChange}
         anchorRef={anchorRef}
         aria-label="Book options"
+        closeOnEscape={!newCollectionIconPickerOpen}
+        closeOnOutsideClick={!newCollectionIconPickerOpen}
         className="absolute right-0 bottom-10 z-30 w-60 p-gutter-sm flex flex-col gap-gutter-xs"
       >
         <button
@@ -296,6 +311,9 @@ export function BookOptionsMenu({
           submittingCollection={submittingCollection}
           creatingCollection={creatingCollection}
           newCollectionName={newCollectionName}
+          newCollectionIcon={newCollectionIcon}
+          collectionIconPickerOpen={newCollectionIconPickerOpen}
+          onOpenNewCollectionIconPicker={() => setNewCollectionIconPickerOpen(true)}
           newCollectionButtonRef={newCollectionButtonRef}
           newCollectionInputRef={newCollectionInputRef}
           onNewCollectionNameChange={setNewCollectionName}
@@ -314,6 +332,16 @@ export function BookOptionsMenu({
           }}
         />
       </Popover>
+
+      {newCollectionIconPickerOpen && creatingCollection ? (
+        <CollectionIconPickerModal
+          collectionName={newCollectionName.trim() || "New Collection"}
+          icon={newCollectionIcon}
+          primaryColor={primaryColor}
+          onApply={setNewCollectionIcon}
+          onClose={() => setNewCollectionIconPickerOpen(false)}
+        />
+      ) : null}
 
       {onUpdateBook ? (
         <BookDetailsModal

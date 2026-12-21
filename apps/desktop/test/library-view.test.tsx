@@ -1416,6 +1416,85 @@ describe("LibraryView", () => {
     expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain(created?.id);
   });
 
+  it("stages an icon in the Add to Collection New Collection form and assigns the created Collection", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(
+      <LibraryView
+        repository={repository}
+        primaryColor="#123456"
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    const form = input.closest("form") as HTMLFormElement;
+    const iconButton = within(form).getByRole("button", { name: "Choose Collection icon" });
+    expect(iconButton.querySelector("svg.lucide-folder-open")).not.toBeNull();
+
+    fireEvent.click(iconButton);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change Collection icon New Collection",
+    });
+    expect(within(dialog).getByRole("textbox", { name: "Lucide icon hex color" })).toHaveValue(
+      "#123456",
+    );
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Change Collection icon New Collection" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(iconButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
+    expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "  Poetry  " } });
+    fireEvent.click(iconButton);
+    const cancelDialog = await screen.findByRole("dialog", {
+      name: "Change Collection icon Poetry",
+    });
+    fireEvent.click(await within(cancelDialog).findByRole("button", { name: "Select emoji 🎨" }));
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Change Collection icon Poetry" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(iconButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+
+    fireEvent.submit(form);
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({
+        name: "Poetry",
+        icon: { kind: "emoji", emoji: "📚" },
+      });
+    });
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith(
+        "book-sample-1",
+        expect.stringMatching(/^col-/),
+      );
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Poetry",
+    );
+    expect(created?.icon).toEqual({ kind: "emoji", emoji: "📚" });
+    await vi.waitFor(() => {
+      const removeButton = within(collectionMenu).getByRole("button", {
+        name: "Remove from Poetry",
+      });
+      expect(removeButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+    });
+  });
+
   it("guards New Collection while post-create assignment is pending and restores focus afterward", async () => {
     const { repository, spies } = createFakeRepository();
     let resolveAssign: ((value: Book) => void) | undefined;
