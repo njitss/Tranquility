@@ -41,6 +41,13 @@ import {
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 
+async function flushAsyncWork(): Promise<void> {
+  await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public sttState: "unloaded" | "ready" = "unloaded";
   public ttsState: "unloaded" | "downloading" | "loading" | "ready" = "unloaded";
@@ -1034,7 +1041,7 @@ describe("AppController & Coordinators", () => {
           sessionId: null,
         });
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushAsyncWork();
 
       expect(workerClient.speakCalls).toHaveLength(0);
       expect(unhandled).toEqual([]);
@@ -1087,7 +1094,7 @@ describe("AppController & Coordinators", () => {
 
     adapters.selectionCapture.nextSelection = "Latest selection.";
     adapters.hotkeys.triggerDown("speak_selection");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     workerClient.ttsState = "ready";
     workerClient.emitModelEvent({
       type: "model_state",
@@ -1099,7 +1106,7 @@ describe("AppController & Coordinators", () => {
     });
 
     await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(1);
     expect(workerClient.speakCalls[0]?.text).toBe("Latest selection.");
     await vi.waitFor(() => {
@@ -1148,7 +1155,7 @@ describe("AppController & Coordinators", () => {
     });
     expect(workerClient.speakCalls).toHaveLength(0);
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
 
     adapters.selectionCapture.nextSelection = "Still downloading.";
@@ -1158,7 +1165,7 @@ describe("AppController & Coordinators", () => {
         "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
     expect(workerClient.loadCalls.filter((call) => call.kind === "tts")).toHaveLength(1);
 
@@ -1658,7 +1665,7 @@ describe("AppController & Coordinators", () => {
       state: "ready",
       error_message: null,
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay.errorMessage).toBeNull();
 
     await controller.dispose();
@@ -1692,7 +1699,7 @@ describe("AppController & Coordinators", () => {
     const controlCallsBefore = workerClient.controlCalls.length;
 
     await controller.updateSettings({ general: { preloadReadAloudModel: false } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(workerClient.unloadCalls).toHaveLength(0);
     expect(workerClient.controlCalls).toHaveLength(controlCallsBefore);
     expect(workerClient.ttsState).toBe("ready");
@@ -1753,7 +1760,7 @@ describe("AppController & Coordinators", () => {
     });
 
     await vi.waitFor(() => expect(ttsLoadAttempts).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay).toMatchObject({
       phase: "idle",
       errorMessage: null,

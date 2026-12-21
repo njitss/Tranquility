@@ -444,7 +444,7 @@ export function SavedVoiceModal({
                   aria-label={`Orb palette ${palette}`}
                   onClick={() => setOrbPalette(palette)}
                   className={cn(
-                    "rounded-full p-0.5 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+                    "rounded-full p-0.5 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
                     orbPalette === palette
                       ? "ring-2 ring-primary ring-offset-1 ring-offset-surface-card"
                       : "opacity-70 hover:opacity-100",

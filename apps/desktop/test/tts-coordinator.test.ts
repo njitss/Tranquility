@@ -1039,7 +1039,7 @@ describe("TTSQueueCoordinator", () => {
     const second = coordinator.speakSelection();
     await vi.waitFor(() => expect(resolveSecondCapture).toBeDefined());
     resolveSecondCapture("Second selection.");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
     expect(overlays).toEqual([]);
 
     resolveHealth(makeHealth("downloading"));
@@ -1125,7 +1125,7 @@ describe("TTSQueueCoordinator", () => {
     expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
 
     resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
 
     expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
     expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);

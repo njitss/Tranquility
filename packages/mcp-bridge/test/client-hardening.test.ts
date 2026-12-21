@@ -88,7 +88,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
                 type: "completed",
                 session_id: "s1",
                 total_sentences: 1,
-                timestamp_ms: Date.now(),
+                timestamp_ms: 1,
               }),
             );
           });
@@ -224,9 +224,9 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
     const wss = new WebSocketServer({ server, path: "/v1/tts/stream" });
     wss.on("connection", (socket) => {
       if (mode === "ws-close") {
-        setTimeout(() => socket.close(), 15);
+        socket.close();
       } else if (mode === "ws-malformed") {
-        setTimeout(() => socket.send("{not-json"), 15);
+        socket.send("{not-json");
       }
     });
 
@@ -305,6 +305,10 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
     const speakGate = new Promise<void>((resolve) => {
       releaseSpeak = resolve;
     });
+    let markSpeakRequestStarted!: () => void;
+    const speakRequestStarted = new Promise<void>((resolve) => {
+      markSpeakRequestStarted = resolve;
+    });
     const ws = new InMemoryWebSocket();
 
     const client = new TranquilityWorkerSpeechClient({
@@ -314,6 +318,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
         if (String(input).endsWith("/health")) {
           return new Response(JSON.stringify(healthBody("ready")), { status: 200 });
         }
+        markSpeakRequestStarted();
         await speakGate;
         return new Response(
           JSON.stringify({ session_id: "target-1", sentence_count: 2, status: "started" }),
@@ -327,7 +332,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
     });
 
     const pending = client.speak({ text: "Buffered." }, { wait: true });
-    await new Promise((r) => setTimeout(r, 10));
+    await speakRequestStarted;
 
     // Non-terminal events and other-session terminal events arrive before POST /v1/tts/speak returns
     ws.emit(
@@ -342,7 +347,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
         channels: 1,
         sample_format: "f32le",
         byte_length: 8,
-        timestamp_ms: Date.now(),
+        timestamp_ms: 1,
       }),
     );
     ws.emit(
@@ -351,7 +356,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
         type: "completed",
         session_id: "other-session",
         total_sentences: 1,
-        timestamp_ms: Date.now(),
+        timestamp_ms: 1,
       }),
     );
     ws.emit(
@@ -360,7 +365,7 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
         type: "completed",
         session_id: "target-1",
         total_sentences: 2,
-        timestamp_ms: Date.now(),
+        timestamp_ms: 1,
       }),
     );
 

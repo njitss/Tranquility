@@ -1,14 +1,7 @@
 import {
-  AlertCircle,
-  Button,
   Icon,
   Modal,
   Palette,
-  Plus,
-  SegmentedControl,
-  Text,
-  X,
-  cn,
   resolveAppTheme,
   useSystemPrefersDark,
 } from "@tranquility/design-system";
@@ -52,12 +45,6 @@ const THEME_PRESET_LABELS: Record<AppTheme, string> = {
   light: "Light",
   dark: "Dark",
 };
-
-const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
-  { value: "standard", label: "Standard" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 const APP_ROLE_ROWS: ReadonlyArray<{
   key: AppThemeRole;

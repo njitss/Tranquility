@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Text,
 } from "@tranquility/design-system";
-import type { DesktopAppState, PermissionStatus } from "@tranquility/shared";
+import type { DesktopAppState } from "@tranquility/shared";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { PermissionActionButton } from "./PermissionActionButton.js";
 import { PermissionStatusIcon } from "./PermissionStatusIcon.js";

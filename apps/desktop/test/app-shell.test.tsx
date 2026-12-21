@@ -178,7 +178,7 @@ describe("AppShell", () => {
       const { container } = render(<AppShell repository={repository} />);
 
       const shellRoot = container.firstElementChild as HTMLElement;
-      expect(shellRoot).toHaveClass("h-screen", "overflow-hidden");
+      expect(shellRoot).toHaveClass("h-dvh", "overflow-hidden");
       const titlebar = screen.getByTestId("window-titlebar");
       expect(titlebar).toHaveClass("bg-transparent");
       expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();
@@ -1520,7 +1520,6 @@ describe("AppShell", () => {
       fireEvent.click(within(menu).getByRole("button", { name: "Move Collection Ceramics" }));
       const dialog = await screen.findByRole("dialog", { name: /Move Collection/ });
       const moveButton = within(dialog).getByRole("button", { name: /^Move$/ });
-      const cancelButton = within(dialog).getByRole("button", { name: /^Cancel$/ });
       expect(moveButton).toBeDisabled();
 
       const topLevel = within(dialog).getByRole("radio", { name: "Top level" });
@@ -2146,26 +2145,33 @@ describe("AppShell", () => {
       fireEvent.click(within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }));
       const dataTransfer = createDragDataTransfer();
 
-      fireEvent.dragStart(sourceRow, { dataTransfer });
-      expect(within(nav).getByRole("group", { name: "Top level drop target" })).toBeInTheDocument();
-      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
-      expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
+      vi.useFakeTimers();
+      try {
+        fireEvent.dragStart(sourceRow, { dataTransfer });
+        expect(
+          within(nav).getByRole("group", { name: "Top level drop target" }),
+        ).toBeInTheDocument();
+        expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+        expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
 
-      fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
-      expect(philosophyRow).not.toHaveAttribute("data-drop-target");
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      });
-      expect(
-        within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
-      ).toHaveAttribute("aria-expanded", "false");
-      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+        fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
+        expect(philosophyRow).not.toHaveAttribute("data-drop-target");
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650);
+        });
+        expect(
+          within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
 
-      fireEvent.dragEnd(sourceRow, { dataTransfer });
-      expect(
-        within(nav).queryByRole("group", { name: "Top level drop target" }),
-      ).not.toBeInTheDocument();
-      expect(sourceRow.firstElementChild).not.toHaveClass("opacity-50");
+        fireEvent.dragEnd(sourceRow, { dataTransfer });
+        expect(
+          within(nav).queryByRole("group", { name: "Top level drop target" }),
+        ).not.toBeInTheDocument();
+        expect(sourceRow.firstElementChild).not.toHaveClass("opacity-50");
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
       restore();
     }
@@ -5294,6 +5300,7 @@ describe("AppShell", () => {
       const rootRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
       fireEvent.click(within(rootRow).getByRole("button", { name: "Collapse Philosophy" }));
       const dataTransfer = createDragDataTransfer();
+      vi.useFakeTimers();
 
       fireEvent.dragStart(card, { dataTransfer });
       expect(screen.getByRole("status", { name: "Dragging 1 book" })).toBeInTheDocument();
@@ -5304,7 +5311,7 @@ describe("AppShell", () => {
       expect(screen.queryByRole("status", { name: /Dragging/ })).not.toBeInTheDocument();
       expect(rootRow).not.toHaveAttribute("data-drop-target");
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
+        await vi.advanceTimersByTimeAsync(650);
       });
       expect(within(rootRow).getByRole("button", { name: "Expand Philosophy" })).toHaveAttribute(
         "aria-expanded",
@@ -5313,6 +5320,7 @@ describe("AppShell", () => {
       expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
       expect(assignSpy).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
       restore();
     }
   });

@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const scriptPath = resolve(__dirname, "../scripts/check-ui-tokens.mjs");
-const pkgRoot = resolve(__dirname, "..");
 
 function makeWorkspace() {
   const root = mkdtempSync(join(tmpdir(), "tq-ui-guardrail-"));
