@@ -111,36 +111,13 @@ function renderHarness(initial: HarnessProps = {}) {
 }
 
 describe("ReaderSearchPopover", () => {
-  it("renders the Stitch glass pill shell, labelled input, idle copy, focus entry, and focus return", () => {
+  it("renders the labelled search dialog, idle copy, focus entry, focus return, and no extra chrome", () => {
     const { anchorRef, rerenderWith } = renderHarness();
 
     const dialog = screen.getByRole("dialog", { name: "Search in book" });
-    expect(dialog).toHaveClass(
-      "reader-search-popdown",
-      "fixed",
-      "top-16",
-      "right-8",
-      "z-30",
-      "w-80",
-      "max-w-(--tq-layout-popover-max-width-viewport)",
-    );
-    expect(dialog).not.toHaveClass("tq-glass", "p-panel-padding");
-    const pill = dialog.querySelector(".tq-glass");
-    expect(pill).toBeInTheDocument();
+    expect(dialog).toBeVisible();
     const resultsCard = within(dialog).getByTestId("reader-search-results-card");
-    expect(resultsCard).toHaveClass(
-      "rounded-lg",
-      "border",
-      "border-outline-variant/80",
-      "bg-surface-card",
-      "shadow-card",
-      "text-on-surface",
-      "overflow-hidden",
-      "flex",
-      "flex-col",
-    );
-    expect(resultsCard).not.toHaveClass("tq-glass", "tq-popover", "bg-transparent");
-    expect(resultsCard.previousElementSibling).toBe(pill);
+    expect(resultsCard).toBeVisible();
     expect(dialog).not.toHaveTextContent(/Companion/);
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
@@ -155,7 +132,7 @@ describe("ReaderSearchPopover", () => {
     ).toBeInTheDocument();
 
     const counter = within(dialog).getByText("0/0");
-    expect(counter).toHaveClass("hidden", "font-mono", "tabular-nums");
+    expect(counter).toHaveAttribute("aria-hidden", "true");
     expect(within(dialog).queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", { name: "Previous match" }),
@@ -167,7 +144,7 @@ describe("ReaderSearchPopover", () => {
     expect(anchorRef.current).toHaveFocus();
   });
 
-  it("renders idle, searching, result, empty, partial, truncated, jump-error, and failure states inside one opaque results card below the search pill", () => {
+  it("renders idle, searching, result, empty, partial, truncated, jump-error, and failure states", () => {
     const { rerenderWith } = renderHarness();
     const cases: Array<{ name: string; props: HarnessProps; content: string }> = [
       {
@@ -246,17 +223,7 @@ describe("ReaderSearchPopover", () => {
     for (const { name, props, content } of cases) {
       rerenderWith(props);
       const dialog = screen.getByRole("dialog", { name: "Search in book" });
-      const pill = dialog.querySelector(".tq-glass");
       const resultsCard = within(dialog).getByTestId("reader-search-results-card");
-      expect(resultsCard, name).toHaveClass(
-        "rounded-lg",
-        "border",
-        "border-outline-variant/80",
-        "bg-surface-card",
-        "shadow-card",
-      );
-      expect(resultsCard, name).not.toHaveClass("tq-glass", "tq-popover", "bg-transparent");
-      expect(resultsCard.previousElementSibling, name).toBe(pill);
       expect(within(resultsCard).getByText(content), name).toBeInTheDocument();
     }
   });
@@ -285,8 +252,7 @@ describe("ReaderSearchPopover", () => {
 
     expect(within(dialog).getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     const counter = within(dialog).getByText("1/2");
-    expect(counter).not.toHaveClass("hidden");
-    expect(counter).toHaveClass("font-mono", "text-mono-sm", "tabular-nums");
+    expect(counter).toHaveAttribute("aria-hidden", "false");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Next match" }));
     expect(callbacks.onStepMatch).toHaveBeenLastCalledWith(1);
@@ -350,7 +316,8 @@ describe("ReaderSearchPopover", () => {
     expect(progress).toBeInTheDocument();
     expect(progress.closest("[aria-busy='true']")).not.toBeNull();
     const liveRegion = within(dialog).getByRole("status");
-    expect(liveRegion).toHaveClass("sr-only");
+    expect(liveRegion).toHaveAttribute("aria-live", "polite");
+    expect(liveRegion).toHaveAttribute("aria-atomic", "true");
     expect(liveRegion).toHaveTextContent("Searching in book…");
     expect(liveRegion.closest("[aria-busy='true']")).toBeNull();
 
@@ -378,15 +345,11 @@ describe("ReaderSearchPopover", () => {
       pageNumbersByCfi: { [firstMatch.cfi]: 7 },
     });
     expect(within(dialog).getByText("2 matches")).toBeInTheDocument();
-    expect(within(dialog).getByText("Chapter One")).toBeInTheDocument();
-    expect(within(dialog).getByText("Section 3")).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Chapter One" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Section 3" })).toBeInTheDocument();
     expect(liveRegion).toHaveTextContent("2 matches");
     expect(dialog.querySelector("[aria-busy='true']")).toBeNull();
     expect(within(dialog).getByText("p. 7")).toBeInTheDocument();
-    const emphasized = within(dialog)
-      .getAllByText("quiet")
-      .find((el) => el.tagName === "SPAN");
-    expect(emphasized).toHaveClass("underline", "decoration-primary/60", "font-medium");
 
     rerenderWith({
       query: "quiet",

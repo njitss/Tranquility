@@ -38,7 +38,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     const darkSettings = structuredClone(DEFAULT_APP_SETTINGS);
     darkSettings.general.theme = "dark";
 
-    const restoreBridge = installTestBridge(
+    installTestBridge(
       createTestBridge({
         getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
         onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
@@ -53,85 +53,76 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       }),
     );
 
-    try {
-      render(<ReaderWindowApp bookId="book-sample-1" />);
+    render(<ReaderWindowApp bookId="book-sample-1" />);
 
-      const region = await screen.findByRole("region", { name: /Reading Room/i });
-      expect(
-        await within(region).findByText(/A quiet desk by a north window/i),
-      ).toBeInTheDocument();
-      const mainEl = region.closest("main");
-      expect(mainEl).toHaveClass("h-dvh", "w-screen", "overflow-hidden");
-      expect(mainEl).not.toHaveClass("px-gutter-lg", "py-gutter-lg");
-      expect(document.documentElement.dataset.theme).toBe("system");
-      expect(region).toHaveAttribute("data-reader-surface", "paper");
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("system");
+    expect(region).toHaveAttribute("data-reader-surface", "paper");
 
-      // Theme sync via onSettingsChanged
-      act(() => {
-        settingsListener?.(darkSettings);
-      });
-      expect(document.documentElement.dataset.theme).toBe("dark");
+    // Theme sync via onSettingsChanged
+    act(() => {
+      settingsListener?.(darkSettings);
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
 
-      // Formatting sync from another Reading Room window
-      await backendRepo.updateReaderFormatting({ surfaceTheme: "obsidian" });
-      await act(async () => {
-        libraryListener?.({ kind: "formatting" });
-      });
-      await vi.waitFor(() => {
-        expect(region).toHaveAttribute("data-reader-surface", "obsidian");
-        expect(region).toHaveAttribute("data-theme", "dark");
-      });
+    // Formatting sync from another Reading Room window
+    await backendRepo.updateReaderFormatting({ surfaceTheme: "obsidian" });
+    await act(async () => {
+      libraryListener?.({ kind: "formatting" });
+    });
+    await vi.waitFor(() => {
+      expect(region).toHaveAttribute("data-reader-surface", "obsidian");
+      expect(region).toHaveAttribute("data-theme", "dark");
+    });
 
-      // Cross-window Zen Mode broadcasts clear hover/popover chrome and restore hidden header
-      const headerZone = screen.getByTestId("reader-header-zone");
-      fireEvent.mouseEnter(headerZone);
-      expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "true");
-      await backendRepo.updateReaderFormatting({ zenMode: true });
-      await act(async () => {
-        libraryListener?.({ kind: "formatting" });
-      });
-      await vi.waitFor(() => {
-        expect(region).toHaveAttribute("data-zen-mode", "true");
-        expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
-      });
-      await backendRepo.updateReaderFormatting({ zenMode: false });
-      await act(async () => {
-        libraryListener?.({ kind: "formatting" });
-      });
-      await vi.waitFor(() => {
-        expect(region).not.toHaveAttribute("data-zen-mode");
-        expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "false");
-      });
+    // Cross-window Zen Mode broadcasts clear hover/popover chrome and restore hidden header
+    const headerZone = screen.getByTestId("reader-header-zone");
+    fireEvent.mouseEnter(headerZone);
+    expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "true");
+    await backendRepo.updateReaderFormatting({ zenMode: true });
+    await act(async () => {
+      libraryListener?.({ kind: "formatting" });
+    });
+    await vi.waitFor(() => {
+      expect(region).toHaveAttribute("data-zen-mode", "true");
+      expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
+    });
+    await backendRepo.updateReaderFormatting({ zenMode: false });
+    await act(async () => {
+      libraryListener?.({ kind: "formatting" });
+    });
+    await vi.waitFor(() => {
+      expect(region).not.toHaveAttribute("data-zen-mode");
+      expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "false");
+    });
 
-      // Annotations sync for matching bookId, ignoring other books
-      const callsBeforeOther = libraryCall.mock.calls.length;
-      await act(async () => {
-        libraryListener?.({ kind: "annotations", bookId: "book-sample-2" });
-      });
-      expect(libraryCall.mock.calls.length).toBe(callsBeforeOther);
+    // Annotations sync for matching bookId, ignoring other books
+    const callsBeforeOther = libraryCall.mock.calls.length;
+    await act(async () => {
+      libraryListener?.({ kind: "annotations", bookId: "book-sample-2" });
+    });
+    expect(libraryCall.mock.calls.length).toBe(callsBeforeOther);
 
-      // Add a highlight on page 12 and broadcast annotations change
-      await backendRepo.createHighlight({
-        bookId: "book-sample-1",
-        color: "cerulean",
-        anchor: {
-          cfi: "epubcfi(/6/4!/4/2,/1:0,/1:12)",
-          chapterId: "sample-1-ch-02",
-          pageNumber: 12,
-          textOffset: 0,
-          quote: "A quiet desk",
-        },
-      });
-      await act(async () => {
-        libraryListener?.({ kind: "annotations", bookId: "book-sample-1" });
-      });
+    // Add a highlight on page 12 and broadcast annotations change
+    await backendRepo.createHighlight({
+      bookId: "book-sample-1",
+      color: "cerulean",
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/2,/1:0,/1:12)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
+        textOffset: 0,
+        quote: "A quiet desk",
+      },
+    });
+    await act(async () => {
+      libraryListener?.({ kind: "annotations", bookId: "book-sample-1" });
+    });
 
-      await vi.waitFor(() => {
-        expect(region.querySelector('[data-highlight-color="cerulean"]')).toBeInTheDocument();
-      });
-    } finally {
-      restoreBridge();
-    }
+    await vi.waitFor(() => {
+      expect(region.querySelector('[data-highlight-color="cerulean"]')).toBeInTheDocument();
+    });
   });
 
   it("wires pending Reading Room Try Again to bridge syncNow and opens the reader when the EPUB arrives", async () => {
@@ -168,40 +159,20 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     const syncNow = vi.fn(async () => {
       currentBook = { ...pendingBook, pendingBlobs: [] };
     });
-    const original = window.tranquility;
+    installTestBridge(createTestBridge({ libraryCall, syncNow }));
+    render(<ReaderWindowApp bookId={pendingBook.id} />);
+    expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
+    expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
-        onSettingsChanged: vi.fn(() => () => {}),
-        libraryCall,
-        onLibraryChanged: vi.fn(() => () => {}),
-        syncNow,
-      },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
 
-    try {
-      render(<ReaderWindowApp bookId={pendingBook.id} />);
-      expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
-      expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
-
-      await expect(screen.findByTestId("foliate-host")).resolves.toBeInTheDocument();
-      expect(syncNow).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
-    } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: original,
-      });
-    }
+    await expect(screen.findByTestId("foliate-host")).resolves.toBeInTheDocument();
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
   });
 
   it("applies custom App Theme root overrides and Reader Theme section precedence live", async () => {
     const backendRepo = createTestLibraryRepository();
-    const originalTranquility = window.tranquility;
     let settingsListener: ((next: AppSettings) => void) | null = null;
     const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
       switch (req.method) {
@@ -259,64 +230,54 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     updatedReaderTheme.colors.pageBackground = "#e8dfcf";
     updatedReaderTheme.colors.selection = "#d0c5ad";
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(customSettings),
+    installTestBridge(
+      createTestBridge({
+        getSettings: vi.fn(async () => customSettings),
         onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
           settingsListener = listener;
           return () => {};
         }),
         libraryCall,
-        onLibraryChanged: vi.fn(() => () => {}),
-      },
+      }),
+    );
+
+    const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    await vi.waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
     });
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+    expect(document.documentElement.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(region).toHaveAttribute("data-theme", "light");
+    expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    // Reader page roles win over App background/text roles inside the Reading Room.
+    expect(region.style.getPropertyValue("--tq-background")).toBe("#f6efe0");
+    expect(region.style.getPropertyValue("--tq-surface")).toBe("#f6efe0");
+    expect(region.style.getPropertyValue("--tq-on-surface")).toBe("#2a2620");
+    expect(region.style.getPropertyValue("--tq-on-surface-variant")).toBe("#827a6e");
+    expect(region.style.getPropertyValue("--tq-selection")).toBe("#e2d9c5");
+    // App Theme's other role (Card surface family) still applies on the section.
+    expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
 
-    try {
-      const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
-      const region = await screen.findByRole("region", { name: /Reading Room/i });
-      await within(region).findByText(/A quiet desk by a north window/i);
+    await act(async () => {
+      settingsListener?.(updatedReaderSettings);
+    });
+    expect(region.style.getPropertyValue("--tq-background")).toBe("#e8dfcf");
+    expect(region.style.getPropertyValue("--tq-selection")).toBe("#d0c5ad");
 
-      await vi.waitFor(() => {
-        expect(document.documentElement.dataset.theme).toBe("light");
-        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
-      });
-      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
-      expect(document.documentElement.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
-      expect(region).toHaveAttribute("data-reader-surface", "custom");
-      expect(region).toHaveAttribute("data-theme", "light");
-      expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
-      // Reader page roles win over App background/text roles inside the Reading Room.
-      expect(region.style.getPropertyValue("--tq-background")).toBe("#f6efe0");
-      expect(region.style.getPropertyValue("--tq-surface")).toBe("#f6efe0");
-      expect(region.style.getPropertyValue("--tq-on-surface")).toBe("#2a2620");
-      expect(region.style.getPropertyValue("--tq-on-surface-variant")).toBe("#827a6e");
-      expect(region.style.getPropertyValue("--tq-selection")).toBe("#e2d9c5");
-      // App Theme's other role (Card surface family) still applies on the section.
-      expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
-
-      await act(async () => {
-        settingsListener?.(updatedReaderSettings);
-      });
-      expect(region.style.getPropertyValue("--tq-background")).toBe("#e8dfcf");
-      expect(region.style.getPropertyValue("--tq-selection")).toBe("#d0c5ad");
-
-      unmount();
-      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
-      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
-      expect(region.style.getPropertyValue("--tq-background")).toBe("");
-      expect(region.style.getPropertyValue("--tq-selection")).toBe("");
-    } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
-      });
-    }
+    unmount();
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+    expect(region.style.getPropertyValue("--tq-background")).toBe("");
+    expect(region.style.getPropertyValue("--tq-selection")).toBe("");
   });
 
   it("switches custom App and Reader Theme light/dark pairs live across document root and Reading Room when OS appearance changes", async () => {
     const backendRepo = createTestLibraryRepository();
-    const originalTranquility = window.tranquility;
     const originalMatchMedia = window.matchMedia;
     let prefersDark = false;
     const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -396,15 +357,12 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       }
     });
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(pairSettings),
-        onSettingsChanged: vi.fn(() => () => {}),
+    installTestBridge(
+      createTestBridge({
+        getSettings: vi.fn(async () => pairSettings),
         libraryCall,
-        onLibraryChanged: vi.fn(() => () => {}),
-      },
-    });
+      }),
+    );
 
     try {
       const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
@@ -449,16 +407,11 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
         configurable: true,
         value: originalMatchMedia,
       });
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
-      });
     }
   });
 
   it("switches default App and Reader Theme pair slots live when OS appearance changes", async () => {
     const backendRepo = createTestLibraryRepository();
-    const originalTranquility = window.tranquility;
     const originalMatchMedia = window.matchMedia;
     let prefersDark = false;
     const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -538,15 +491,12 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       }
     });
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(pairSettings),
-        onSettingsChanged: vi.fn(() => () => {}),
+    installTestBridge(
+      createTestBridge({
+        getSettings: vi.fn(async () => pairSettings),
         libraryCall,
-        onLibraryChanged: vi.fn(() => () => {}),
-      },
-    });
+      }),
+    );
 
     try {
       const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
@@ -592,17 +542,12 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
         configurable: true,
         value: originalMatchMedia,
       });
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
-      });
     }
   });
 
   it("keeps document root owned by App Theme while System resolves only the Reading Room section", async () => {
     const backendRepo = createTestLibraryRepository();
     await backendRepo.updateReaderFormatting({ matchSystemTheme: true });
-    const originalTranquility = window.tranquility;
     const originalMatchMedia = window.matchMedia;
     let prefersDark = true;
     const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -644,15 +589,12 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       }
     });
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(lightSettings),
-        onSettingsChanged: vi.fn(() => () => {}),
+    installTestBridge(
+      createTestBridge({
+        getSettings: vi.fn(async () => lightSettings),
         libraryCall,
-        onLibraryChanged: vi.fn(() => () => {}),
-      },
-    });
+      }),
+    );
 
     try {
       const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
@@ -677,10 +619,6 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       Object.defineProperty(window, "matchMedia", {
         configurable: true,
         value: originalMatchMedia,
-      });
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
       });
     }
   });

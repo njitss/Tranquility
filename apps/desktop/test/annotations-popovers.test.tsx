@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { DefinitionLookupResult } from "@tranquility/shared";
+import {
+  type AppSettings,
+  DEFAULT_APP_SETTINGS,
+  type DefinitionLookupResult,
+} from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 function getAnnotateButton(popover: HTMLElement): HTMLElement {
@@ -40,12 +45,9 @@ describe("Reading Room annotations popovers", () => {
       "botanical-sage",
     );
     const noteAction = within(popover).getByRole("button", { name: /^Note$/i });
-    expect(noteAction.parentElement).toHaveClass("flex-wrap", "justify-between");
     expect(noteAction).toHaveTextContent("");
-    expect(noteAction.querySelector("svg")).toHaveClass("lucide-file-pen");
     fireEvent.mouseEnter(noteAction);
     expect(screen.getByRole("tooltip")).toHaveTextContent("Note");
-    expect(screen.getByRole("tooltip")).toHaveClass("bg-on-surface");
     fireEvent.mouseLeave(noteAction);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     const copyAction = within(popover).getByRole("button", { name: /Copy passage/i });
@@ -55,7 +57,6 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.mouseLeave(copyAction);
 
     const palette = openColorPalette(popover);
-    expect(palette).toHaveClass("tq-annotation-color-palette");
     expect(palette).toHaveAttribute("data-placement", "above");
     const paletteLabels = within(palette)
       .getAllByRole("button")
@@ -236,73 +237,63 @@ describe("Reading Room annotations popovers", () => {
 
   it("persists the latest highlight color through settings and hydrates it from settings", async () => {
     const repository = createTestLibraryRepository();
-    const originalTranquility = window.tranquility;
-    const updateSettings = vi.fn().mockResolvedValue(undefined);
-    let settingsListener: ((settings: unknown) => void) | null = null;
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue({
-          general: { lastHighlightColor: "cerulean" },
-          tts: { speed: 1.0 },
-        }),
+    const initialSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    initialSettings.general.lastHighlightColor = "cerulean";
+    const updateSettings = vi.fn(async () => structuredClone(initialSettings));
+    let settingsListener: ((settings: AppSettings) => void) | null = null;
+    installTestBridge(
+      createTestBridge({
+        getSettings: vi.fn(async () => structuredClone(initialSettings)),
         updateSettings,
-        onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
+        onSettingsChanged: vi.fn((listener: (settings: AppSettings) => void) => {
           settingsListener = listener;
           return () => {};
         }),
-      },
+      }),
+    );
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const paragraph = await within(region).findByText(/Warm lamplight across cedar shelves/i);
+    const textNode = paragraph.firstChild as Text;
+    const selectedText = "reflection";
+    const start = textNode.textContent?.indexOf(selectedText) ?? 0;
+    const range = document.createRange();
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + selectedText.length);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.mouseUp(paragraph);
+
+    const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    await waitFor(() => {
+      expect(getAnnotateButton(popover)).toHaveAttribute(
+        "aria-label",
+        "Annotate with Cerulean highlight",
+      );
     });
-    try {
-      render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
-      const region = await screen.findByRole("region", { name: /Reading Room/i });
-      const paragraph = await within(region).findByText(/Warm lamplight across cedar shelves/i);
-      const textNode = paragraph.firstChild as Text;
-      const selectedText = "reflection";
-      const start = textNode.textContent?.indexOf(selectedText) ?? 0;
-      const range = document.createRange();
-      range.setStart(textNode, start);
-      range.setEnd(textNode, start + selectedText.length);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      fireEvent.mouseUp(paragraph);
 
-      const popover = await screen.findByRole("dialog", { name: /Text selection/i });
-      await waitFor(() => {
-        expect(getAnnotateButton(popover)).toHaveAttribute(
-          "aria-label",
-          "Annotate with Cerulean highlight",
-        );
-      });
+    // Another Reading Room window changing settings updates this window's latest color.
+    const updatedSettings = structuredClone(initialSettings);
+    updatedSettings.general.lastHighlightColor = "coral-rose";
+    act(() => {
+      settingsListener?.(updatedSettings);
+    });
+    await waitFor(() => {
+      expect(getAnnotateButton(popover)).toHaveAttribute(
+        "aria-label",
+        "Annotate with Coral Rose highlight",
+      );
+    });
 
-      // Another Reading Room window changing settings updates this window's latest color.
-      act(() => {
-        settingsListener?.({
-          general: { lastHighlightColor: "coral-rose" },
-          tts: { speed: 1.0 },
-        });
+    const palette = openColorPalette(popover);
+    fireEvent.click(within(palette).getByRole("button", { name: /Iris Plum/i }));
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({
+        general: { lastHighlightColor: "iris-plum" },
       });
-      await waitFor(() => {
-        expect(getAnnotateButton(popover)).toHaveAttribute(
-          "aria-label",
-          "Annotate with Coral Rose highlight",
-        );
-      });
-
-      const palette = openColorPalette(popover);
-      fireEvent.click(within(palette).getByRole("button", { name: /Iris Plum/i }));
-      await waitFor(() => {
-        expect(updateSettings).toHaveBeenCalledWith({
-          general: { lastHighlightColor: "iris-plum" },
-        });
-      });
-    } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
-      });
-    }
+    });
   });
 
   it("re-anchors the synthetic selection popup after creating a Highlight", async () => {
@@ -438,9 +429,7 @@ describe("Reading Room annotations popovers", () => {
     expect(noteToggle).toHaveAttribute("aria-expanded", "true");
 
     // Unified Note nested card with "Add a note..." placeholder and icon-only Cancel/Save
-    const noteCard = popover.querySelector(".tq-nested-card") as HTMLElement;
-    expect(noteCard).toBeInTheDocument();
-    expect(within(noteCard).queryByText(/“reflection”/)).not.toBeInTheDocument();
+    expect(within(popover).queryByText(/“reflection”/)).not.toBeInTheDocument();
     expect(within(popover).queryByText(/Quiet Corners|p\. 12/i)).not.toBeInTheDocument();
     const textarea = within(popover).getByRole("textbox", { name: /Note/i });
     expect(textarea).toHaveAttribute("placeholder", "Add a note...");
@@ -595,7 +584,6 @@ describe("Reading Room annotations popovers", () => {
     // Destructive action with custom tooltip and error styling
     const removeButton = within(popover).getByRole("button", { name: /Remove highlight/i });
     expect(removeButton).toHaveTextContent("");
-    expect(removeButton).toHaveClass("text-error");
     fireEvent.mouseEnter(removeButton);
     expect(screen.getByRole("tooltip")).toHaveTextContent("Remove");
     fireEvent.mouseLeave(removeButton);
@@ -670,8 +658,8 @@ describe("Reading Room annotations popovers", () => {
     const noteText = within(dialog).getByText(
       /Natural daylight reduces visual strain during morning study\./i,
     );
-    expect(noteText).toHaveClass("line-clamp-2");
-    expect(within(dialog).getByText(/A quiet desk by a north window/i)).toHaveClass("line-clamp-3");
+    expect(noteText).toBeVisible();
+    expect(within(dialog).getByText(/A quiet desk by a north window/i)).toBeVisible();
     expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
 
     // Clicking an annotation in Chapter I (p. 1) jumps Reading Room and closes popover

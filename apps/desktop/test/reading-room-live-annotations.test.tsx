@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Bookmark, Highlight } from "@tranquility/shared";
+import type { Bookmark, Highlight, LibraryChangeEvent } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import {
@@ -14,6 +14,7 @@ import type {
   FoliatePageMeasureOptions,
   FoliatePageMeasurer,
 } from "../src/renderer/src/views/reading-room/page-measurer.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import {
   TEST_BOOKS,
   TEST_COLLECTIONS,
@@ -741,91 +742,79 @@ describe("Reading Room live annotation page numbers", () => {
   it("redraws Foliate annotations on same-ID palette recolor without re-pagination", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const { measurer, calls } = createFakeMeasurer();
-    const original = window.tranquility;
-    let libraryListener: ((event: { kind: string; bookId?: string }) => void) | null = null;
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue({
-          general: { lastHighlightColor: "botanical-sage" },
-          tts: { speed: 1 },
-        }),
-        updateSettings: vi.fn().mockResolvedValue(undefined),
-        onSettingsChanged: vi.fn(() => () => {}),
-        onLibraryChanged: vi.fn((listener: (event: { kind: string; bookId?: string }) => void) => {
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+    installTestBridge(
+      createTestBridge({
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
           libraryListener = listener;
           return () => {};
         }),
-      },
+      }),
+    );
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
     });
-    try {
-      render(
-        <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    const counter = await screen.findByTestId("reader-page-counter");
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildIndex(
+        foliateView.book.sections,
+        [3, 4],
+        [
+          { key: HL_CH1_CFI, sectionIndex: 0, screen: 2 },
+          { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
+          { key: BM_CH2_CFI, sectionIndex: 1, screen: 3 },
+        ],
+      ),
+    );
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toEqual(
+        expect.arrayContaining([
+          { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
+          { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
+        ]),
       );
-      const foliateHost = await screen.findByTestId("foliate-host");
-      const foliateView = await waitFor(() => {
-        const el = foliateHost.querySelector("foliate-view");
-        expect(el).not.toBeNull();
-        return el as FakeFoliateView;
-      });
-      const counter = await screen.findByTestId("reader-page-counter");
-      const firstCall = await waitForMeasureCall(calls, 1);
-      firstCall.deferred.resolve(
-        buildIndex(
-          foliateView.book.sections,
-          [3, 4],
-          [
-            { key: HL_CH1_CFI, sectionIndex: 0, screen: 2 },
-            { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
-            { key: BM_CH2_CFI, sectionIndex: 1, screen: 3 },
-          ],
-        ),
-      );
-      await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
-      await waitFor(() => {
-        expect(foliateView.addedAnnotations).toEqual(
-          expect.arrayContaining([
-            { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
-            { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
-          ]),
-        );
-      });
-      foliateView.addedAnnotations.length = 0;
+    });
+    foliateView.addedAnnotations.length = 0;
 
-      await repository.updateHighlightPaletteEntry("botanical-sage", {
-        name: "Renamed Sage",
-        color: "#112233",
+    await repository.updateHighlightPaletteEntry("botanical-sage", {
+      name: "Renamed Sage",
+      color: "#112233",
+    });
+    await act(async () => {
+      libraryListener?.({ kind: "palette" });
+    });
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toContainEqual({
+        value: HL_CH1_CFI,
+        color: "botanical-sage",
+        id: "hl-live-ch1",
       });
-      await act(async () => {
-        libraryListener?.({ kind: "palette" });
-      });
-      await waitFor(() => {
-        expect(foliateView.addedAnnotations).toContainEqual({
-          value: HL_CH1_CFI,
-          color: "botanical-sage",
-          id: "hl-live-ch1",
-        });
-      });
-      expect(
-        foliateView.addedAnnotations.some((annotation) => annotation.color === "cerulean"),
-      ).toBe(false);
-      expect(calls).toHaveLength(1);
+    });
+    expect(foliateView.addedAnnotations.some((annotation) => annotation.color === "cerulean")).toBe(
+      false,
+    );
+    expect(calls).toHaveLength(1);
 
-      let drawnColor: string | undefined;
-      foliateView.dispatchEvent(
-        new CustomEvent("draw-annotation", {
-          detail: {
-            annotation: { color: "botanical-sage" },
-            draw: (_fn: unknown, options?: { color?: string }) => {
-              drawnColor = options?.color;
-              return document.createElementNS("http://www.w3.org/2000/svg", "g");
-            },
+    let drawnColor: string | undefined;
+    foliateView.dispatchEvent(
+      new CustomEvent("draw-annotation", {
+        detail: {
+          annotation: { color: "botanical-sage" },
+          draw: (_fn: unknown, options?: { color?: string }) => {
+            drawnColor = options?.color;
+            return document.createElementNS("http://www.w3.org/2000/svg", "g");
           },
-        }),
-      );
-      expect(drawnColor).toBe("#112233");
-    } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: original });
-    }
+        },
+      }),
+    );
+    expect(drawnColor).toBe("#112233");
   });
 });

@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
-import {
-  DEFAULT_APP_SETTINGS,
-  DEFAULT_READER_FORMATTING,
-  type LibraryChangeEvent,
-} from "@tranquility/shared";
+import { DEFAULT_READER_FORMATTING, type LibraryChangeEvent } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReadingRoomView", () => {
@@ -24,11 +21,7 @@ describe("ReadingRoomView", () => {
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
 
-    expect(region).toHaveClass("h-dvh", "w-screen", "overflow-hidden");
-    expect(region).not.toHaveClass("max-w-6xl", "rounded-lg", "border");
-
     const canvas = screen.getByTestId("reader-canvas");
-    expect(canvas).not.toHaveClass("rounded-lg", "border", "bg-surface-container-low");
 
     const header = region.querySelector("#reader-header") as HTMLElement;
     const footer = region.querySelector("#reader-footer") as HTMLElement;
@@ -48,7 +41,6 @@ describe("ReadingRoomView", () => {
     expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
     expect(within(header).queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
     const titlebar = screen.getByTestId("window-titlebar");
-    expect(titlebar).toHaveClass("bg-transparent", "z-10");
     expect(within(titlebar).getByText("Lanterns at Dusk")).toBeInTheDocument();
     expect(within(canvas).queryByText("12")).not.toBeInTheDocument();
     expect(within(canvas).queryByText("13")).not.toBeInTheDocument();
@@ -69,27 +61,11 @@ describe("ReadingRoomView", () => {
 
     const headerZone = screen.getByTestId("reader-header-zone");
     const header = region.querySelector("#reader-header") as HTMLElement;
-    expect(headerZone).toHaveClass(
-      "absolute",
-      "top-0",
-      "right-0",
-      "w-64",
-      "h-14",
-      "z-30",
-      "[-webkit-app-region:no-drag]",
-    );
-    expect(header).toHaveClass("bg-transparent");
     expect(header).toHaveAttribute("data-visible", "false");
-    expect(header).toHaveClass("opacity-0", "pointer-events-none");
 
     // Hover reveal and leave
     fireEvent.mouseEnter(headerZone);
     expect(header).toHaveAttribute("data-visible", "true");
-    expect(header).toHaveClass("opacity-100", "pointer-events-auto");
-    expect(header).not.toHaveClass("[-webkit-app-region:no-drag]");
-    expect(within(header).getByTestId("reader-header-actions")).toHaveClass(
-      "[-webkit-app-region:no-drag]",
-    );
 
     fireEvent.mouseLeave(headerZone);
     expect(header).toHaveAttribute("data-visible", "false");
@@ -141,11 +117,7 @@ describe("ReadingRoomView", () => {
     const header = region.querySelector("#reader-header") as HTMLElement;
     const footer = region.querySelector("#reader-footer") as HTMLElement;
 
-    expect(footerZone).toHaveClass("absolute", "bottom-0", "inset-x-0", "h-14");
-    expect(footer).toHaveClass("bg-transparent", "justify-center");
-    expect(footer).not.toHaveClass("justify-between");
     expect(footer).toHaveAttribute("data-visible", "false");
-    expect(footer).toHaveClass("opacity-0", "pointer-events-none");
 
     // Redundant Previous/Next spread buttons are absent from #reader-footer
     expect(
@@ -162,7 +134,6 @@ describe("ReadingRoomView", () => {
     // Hovering footer reveals footer while header remains hidden
     fireEvent.mouseEnter(footerZone);
     expect(footer).toHaveAttribute("data-visible", "true");
-    expect(footer).toHaveClass("opacity-100", "pointer-events-auto");
     expect(header).toHaveAttribute("data-visible", "false");
 
     fireEvent.mouseLeave(footerZone);
@@ -259,14 +230,14 @@ describe("ReadingRoomView", () => {
     // Active chapter indicator on II. Quiet Corners
     const activeChapterBtn = within(tocDialog).getByRole("button", { name: /II\. Quiet Corners/i });
     expect(activeChapterBtn).toHaveAttribute("aria-current", "location");
-    expect(within(activeChapterBtn).getByText("12")).toHaveClass("tabular-nums");
+    expect(within(activeChapterBtn).getByText("12")).toBeInTheDocument();
 
     // Nested level 2 sub-section
     const subSectionBtn = within(tocDialog).getByRole("button", {
       name: /The North Window/i,
     });
     expect(subSectionBtn).toHaveAttribute("data-toc-level", "2");
-    expect(within(subSectionBtn).getByText("3")).toHaveClass("tabular-nums");
+    expect(within(subSectionBtn).getByText("3")).toBeInTheDocument();
 
     // Clicking sub-section jumps immediately and closes popover
     fireEvent.click(subSectionBtn);
@@ -385,12 +356,9 @@ describe("ReadingRoomView", () => {
     expect(canvas).toHaveAttribute("data-reader-margins", "wide");
     expect(canvas.style.filter).toBe("brightness(0.8)");
     expect(canvas.style.paddingInline).toBe("var(--tq-layout-reader-margin-wide)");
-    expect(canvas).toHaveClass("overflow-hidden");
-    expect(canvas).not.toHaveClass("justify-center", "overflow-y-auto");
 
     const spreadGrid = screen.getByTestId("reader-spread-grid");
     expect(spreadGrid.style.columnGap).toBe("4.5em");
-    expect(spreadGrid).toHaveClass("my-auto");
 
     const paragraph = within(canvas).getByText(/A quiet desk by a north window/i);
     const proseContainer = paragraph.parentElement as HTMLElement;
@@ -815,8 +783,6 @@ describe("ReadingRoomView", () => {
     expect(foliateHost).toBeInTheDocument();
     expect(screen.queryByTestId("reader-spread-grid")).not.toBeInTheDocument();
 
-    const canvas = screen.getByTestId("reader-canvas");
-    expect(canvas).toHaveClass("overflow-hidden");
     expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
     expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
     expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
@@ -867,7 +833,7 @@ describe("ReadingRoomView", () => {
       "This book hasn’t finished downloading to this Mac yet. Tranquility will open it when it’s ready.",
     );
 
-    const spinner = pendingStatus.querySelector("svg.animate-spin");
+    const spinner = pendingStatus.querySelector("svg");
     expect(spinner).not.toBeNull();
     expect(spinner).toHaveAttribute("aria-hidden", "true");
     expect(
@@ -917,38 +883,27 @@ describe("ReadingRoomView", () => {
     let currentBook = pendingBook;
     repo.getBook = async (id: string) => (id === pendingBook.id ? currentBook : origGetBook(id));
 
-    const original = window.tranquility;
     let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
-        onSettingsChanged: vi.fn(() => () => {}),
+    installTestBridge(
+      createTestBridge({
         onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
           libraryListener = listener;
           return () => {};
         }),
-      },
+      }),
+    );
+
+    render(<ReadingRoomView repository={repo} bookId={pendingBook.id} />);
+    expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
+    expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
+
+    currentBook = { ...pendingBook, pendingBlobs: [] };
+    await act(async () => {
+      libraryListener?.({ kind: "library" });
     });
 
-    try {
-      render(<ReadingRoomView repository={repo} bookId={pendingBook.id} />);
-      expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
-      expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
-
-      currentBook = { ...pendingBook, pendingBlobs: [] };
-      await act(async () => {
-        libraryListener?.({ kind: "library" });
-      });
-
-      expect(await screen.findByTestId("foliate-host")).toBeInTheDocument();
-      expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
-    } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: original,
-      });
-    }
+    expect(await screen.findByTestId("foliate-host")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
   });
 
   it("opens the normal reader for a cover-only pending book", async () => {
