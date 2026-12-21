@@ -12,7 +12,9 @@ export interface TooltipProps {
  * Supports hover and keyboard focus on an external trigger (including aria-disabled controls).
  */
 export function Tooltip({ content, children, className }: TooltipProps) {
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const open = hovered || focused;
   const tooltipId = useId();
   const existingDescription = children.props["aria-describedby"];
   const describedBy = open
@@ -25,7 +27,8 @@ export function Tooltip({ content, children, className }: TooltipProps) {
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpen(false);
+        setHovered(false);
+        setFocused(false);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -41,10 +44,10 @@ export function Tooltip({ content, children, className }: TooltipProps) {
   return (
     <span
       className={cn("relative inline-flex", className)}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
       {trigger}
       {open ? (

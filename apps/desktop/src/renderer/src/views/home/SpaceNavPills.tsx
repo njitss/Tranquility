@@ -86,7 +86,10 @@ export function SpaceNavPills({
           aria-disabled="true"
           onMouseEnter={() => onPreviewHero("aurelius-ai")}
           onFocus={() => onPreviewHero("aurelius-ai")}
-          className={cn(SPACE_PILL_CLASS, "cursor-not-allowed bg-surface-container-low opacity-55")}
+          className={cn(
+            SPACE_PILL_CLASS,
+            "cursor-not-allowed bg-surface-container-low opacity-55 hover:bg-surface-container-low active:scale-100",
+          )}
         >
           <Icon icon={Sparkles} size="md" className="text-primary" />
           <span>Aurelius AI</span>

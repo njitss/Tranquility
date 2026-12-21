@@ -213,6 +213,7 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
     let disposed = false;
     let rafId = 0;
     let inView = true;
+    let lastTimestamp: number | null = null;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const draw = () => {
@@ -253,13 +254,18 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
       }
     };
 
-    const tick = () => {
+    const tick = (now: number) => {
       rafId = 0;
       if (disposed || reducedMotion || !inView || !pageVisible) {
         return;
       }
+      if (lastTimestamp === null) {
+        lastTimestamp = now;
+      }
+      const deltaMs = Math.min(100, Math.max(0, now - lastTimestamp));
+      lastTimestamp = now;
+      timeRef.current += (deltaMs / 1000) * (TIME_STEP * 60);
       draw();
-      timeRef.current += TIME_STEP;
       rafId = requestAnimationFrame(tick);
     };
 
@@ -267,6 +273,7 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
       if (disposed || reducedMotion || !inView || !pageVisible || rafId !== 0) {
         return;
       }
+      lastTimestamp = null;
       rafId = requestAnimationFrame(tick);
     };
 

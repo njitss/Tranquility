@@ -50,7 +50,11 @@ describe("HomeView", () => {
     expect(screen.queryByRole("button", { name: "Placeholder" })).not.toBeInTheDocument();
     expect(aureliusAi).toHaveAttribute("aria-disabled", "true");
     expect(aureliusAi).not.toBeDisabled();
-    expect(aureliusAi).toHaveClass("cursor-not-allowed");
+    expect(aureliusAi).toHaveClass(
+      "cursor-not-allowed",
+      "hover:bg-surface-container-low",
+      "active:scale-100",
+    );
     expect(aureliusAi).not.toHaveClass("border-dashed");
     fireEvent.click(aureliusAi);
     expect(props.onOpenLibrary).not.toHaveBeenCalled();
@@ -103,9 +107,20 @@ describe("HomeView", () => {
       expect(screen.getByTestId(layerTestId)).toBeInTheDocument();
     }
 
-    expect(screen.getByTestId("home-hero-hankies")).toHaveAttribute("aria-hidden", "false");
-    expect(screen.getByTestId("home-hero-aurelius")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByTestId("home-hero-voice-design")).toHaveAttribute("aria-hidden", "true");
+    const hankiesLayer = screen.getByTestId("home-hero-hankies");
+    expect(hankiesLayer).toHaveAttribute("aria-hidden", "false");
+    expect(hankiesLayer).toHaveClass(
+      "opacity-100",
+      "duration-surface-enter",
+      "ease-surface-enter",
+      "motion-reduce:transition-none",
+    );
+    expect(hankiesLayer).not.toHaveClass("pointer-events-none");
+    for (const inactiveLayerId of ["home-hero-aurelius", "home-hero-voice-design"]) {
+      const inactiveLayer = screen.getByTestId(inactiveLayerId);
+      expect(inactiveLayer).toHaveAttribute("aria-hidden", "true");
+      expect(inactiveLayer).toHaveClass("opacity-0", "pointer-events-none");
+    }
 
     const inkConstellation = screen.getByTestId("ink-constellation-field");
     expect(inkConstellation.tagName).toBe("CANVAS");
@@ -123,45 +138,63 @@ describe("HomeView", () => {
     const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
     const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
     const continueReadingPopover = screen.getByTestId("home-continue-reading-popover");
-    const activeHero = () => screen.getByTestId("home-hero").getAttribute("data-active-hero");
+    const layerTestIds = {
+      hankies: "home-hero-hankies",
+      "voice-design": "home-hero-voice-design",
+      "aurelius-ai": "home-hero-aurelius",
+    } as const;
+    const expectActiveHero = (hero: keyof typeof layerTestIds) => {
+      expect(screen.getByTestId("home-hero")).toHaveAttribute("data-active-hero", hero);
+      for (const [layerHero, testId] of Object.entries(layerTestIds)) {
+        const layer = screen.getByTestId(testId);
+        if (layerHero === hero) {
+          expect(layer).toHaveAttribute("aria-hidden", "false");
+          expect(layer).toHaveClass("opacity-100");
+          expect(layer).not.toHaveClass("pointer-events-none");
+        } else {
+          expect(layer).toHaveAttribute("aria-hidden", "true");
+          expect(layer).toHaveClass("opacity-0", "pointer-events-none");
+        }
+      }
+    };
 
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
 
     fireEvent.mouseEnter(voiceDesign);
-    expect(activeHero()).toBe("voice-design");
+    expectActiveHero("voice-design");
     expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
     fireEvent.mouseLeave(voiceDesign);
-    expect(activeHero()).toBe("voice-design");
+    expectActiveHero("voice-design");
 
     fireEvent.mouseEnter(aureliusAi);
-    expect(activeHero()).toBe("aurelius-ai");
+    expectActiveHero("aurelius-ai");
     fireEvent.mouseLeave(aureliusAi);
-    expect(activeHero()).toBe("aurelius-ai");
+    expectActiveHero("aurelius-ai");
 
     fireEvent.mouseEnter(library);
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
     fireEvent.mouseLeave(library);
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
 
     fireEvent.focus(voiceDesign);
-    expect(activeHero()).toBe("voice-design");
+    expectActiveHero("voice-design");
     expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
     fireEvent.blur(voiceDesign);
-    expect(activeHero()).toBe("voice-design");
+    expectActiveHero("voice-design");
 
     fireEvent.focus(aureliusAi);
-    expect(activeHero()).toBe("aurelius-ai");
+    expectActiveHero("aurelius-ai");
     fireEvent.blur(aureliusAi);
-    expect(activeHero()).toBe("aurelius-ai");
+    expectActiveHero("aurelius-ai");
 
     fireEvent.focus(library);
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
     fireEvent.blur(library);
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
 
     unmount();
     renderHomeView();
-    expect(activeHero()).toBe("hankies");
+    expectActiveHero("hankies");
   });
 
   it("reveals the Continue Reading hover card for the recent book and resumes it from the card", () => {

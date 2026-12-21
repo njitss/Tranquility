@@ -90,6 +90,7 @@ describe("Home hero artwork components", () => {
     cleanup();
     getContextSpy.mockRestore();
     vi.unstubAllGlobals();
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
   });
@@ -108,16 +109,21 @@ describe("Home hero artwork components", () => {
     expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
   });
 
-  it("pauses the Aurelius constellation when inactive or when reduced motion is requested", () => {
-    const { rerender } = renderWithTheme(<AureliusHero active={false} />);
-    expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+  it("pauses the Aurelius constellation when active changes to false", () => {
+    const { rerender } = renderWithTheme(<AureliusHero active />);
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
 
-    stubReducedMotion(true);
     rerender(
       <ThemeProvider settings={DEFAULT_APP_SETTINGS}>
-        {() => <AureliusHero active />}
+        {() => <AureliusHero active={false} />}
       </ThemeProvider>,
     );
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+  });
+
+  it("renders the Aurelius constellation statically when reduced motion is requested", () => {
+    stubReducedMotion(true);
+    renderWithTheme(<AureliusHero active />);
     expect(context.arc).toHaveBeenCalled();
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
   });
@@ -138,7 +144,7 @@ describe("Home hero artwork components", () => {
   });
 
   it("draws the five calm Voice Bars, loops while active, and pauses when inactive or reduced motion", () => {
-    const { unmount } = renderWithTheme(<VoiceBarsHero active />);
+    const { rerender } = renderWithTheme(<VoiceBarsHero active />);
 
     const canvas = screen.getByTestId("voice-bars-hero");
     expect(canvas.tagName).toBe("CANVAS");
@@ -146,13 +152,18 @@ describe("Home hero artwork components", () => {
     expect(context.roundRect).toHaveBeenCalledTimes(5);
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
 
-    unmount();
+    rerender(
+      <ThemeProvider settings={DEFAULT_APP_SETTINGS}>
+        {() => <VoiceBarsHero active={false} />}
+      </ThemeProvider>,
+    );
     expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
 
     cleanup();
     context = createContextStub();
     getContextSpy.mockReturnValue(context as unknown as CanvasRenderingContext2D);
     requestAnimationFrameSpy.mockClear();
+    cancelAnimationFrameSpy.mockClear();
 
     renderWithTheme(<VoiceBarsHero active={false} />);
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();

@@ -61,6 +61,11 @@ describe("@tranquility/design-system Tooltip", () => {
     const tooltip = screen.getByRole("tooltip");
     expect(trigger).toHaveAttribute("aria-describedby", `existing-description ${tooltip.id}`);
 
+    fireEvent.mouseEnter(trigger);
+    fireEvent.mouseLeave(trigger);
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-describedby", `existing-description ${tooltip.id}`);
+
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute("aria-describedby", "existing-description");
