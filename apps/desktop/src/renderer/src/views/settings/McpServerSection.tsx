@@ -145,7 +145,7 @@ export function McpServerSection({
             icon={Network}
             className="min-w-0 flex-1"
             trailing={
-              <>
+              <div className="flex items-center gap-gutter-sm">
                 <InfoTooltip label="About Built-in MCP server">
                   <span>{MCP_SERVER_DESCRIPTION}</span>
                   <span data-testid="mcp-server-guidance">{MCP_TRANSPORT_GUIDANCE}</span>
@@ -159,7 +159,7 @@ export function McpServerSection({
                     void onUpdateSettings({ general: { mcpServerEnabled: checked } })
                   }
                 />
-              </>
+              </div>
             }
           />
         </div>

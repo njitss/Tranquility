@@ -523,7 +523,12 @@ describe("SettingsView", () => {
         /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
       ),
     ).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: "About Built-in MCP server" }));
+    const mcpInfoButton = within(card).getByRole("button", {
+      name: "About Built-in MCP server",
+    });
+    fireEvent.click(mcpInfoButton);
+    const mcpHeaderActions = mcpInfoButton.parentElement?.parentElement;
+    expect(mcpHeaderActions).toHaveClass("flex", "items-center");
     const tooltip = screen.getByRole("tooltip");
     expect(
       within(tooltip).getByText(
@@ -536,6 +541,7 @@ describe("SettingsView", () => {
     expect(within(tooltip).getByText(/Tranquility must stay running/i)).toBeInTheDocument();
 
     const mcpSwitch = within(card).getByRole("switch", { name: /Built-in MCP server/i });
+    expect(mcpSwitch.parentElement?.parentElement).toBe(mcpHeaderActions);
     expect(mcpSwitch).toHaveAttribute("aria-checked", "false");
     expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
     expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
