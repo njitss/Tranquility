@@ -18,6 +18,7 @@ export const CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION = 1;
 export const CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME = "voice.json";
 export const CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME = "reference.wav";
 export const CUSTOM_VOICE_EXPORT_FAILED_MESSAGE = "Couldn't export this Custom Voice. Try again.";
+export const CUSTOM_VOICE_IMPORT_FAILED_MESSAGE = "Couldn't import Custom Voices. Try again.";
 
 export const CustomVoiceProvenanceSchema = z
   .object({
@@ -146,6 +147,52 @@ export const CustomVoiceExportResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("error"), message: z.string().min(1) }).strict(),
 ]);
 export type CustomVoiceExportResult = z.infer<typeof CustomVoiceExportResultSchema>;
+
+export const CustomVoiceImportOutcomeSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("imported"),
+      fileName: z.string().min(1),
+      voiceId: CustomVoiceIdSchema,
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("imported-copy"),
+      fileName: z.string().min(1),
+      voiceId: CustomVoiceIdSchema,
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("skipped-identical"),
+      fileName: z.string().min(1),
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("rejected"),
+      fileName: z.string().min(1),
+      message: z.string().min(1),
+    })
+    .strict(),
+]);
+export type CustomVoiceImportOutcome = z.infer<typeof CustomVoiceImportOutcomeSchema>;
+
+export const CustomVoiceImportResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z
+    .object({
+      status: z.literal("completed"),
+      outcomes: z.array(CustomVoiceImportOutcomeSchema),
+    })
+    .strict(),
+  z.object({ status: z.literal("error"), message: z.string().min(1) }).strict(),
+]);
+export type CustomVoiceImportResult = z.infer<typeof CustomVoiceImportResultSchema>;
 
 export const VoiceDesignPreviewRequestSchema = z.object({
   text: z.string().trim().min(1, "Preview text cannot be empty"),

@@ -402,6 +402,34 @@ export class CustomVoiceStore {
     }
   }
 
+  importVoice(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+  ): {
+    status: "imported" | "imported-copy" | "skipped-identical";
+    voice: CustomVoice;
+  } {
+    const voice = CustomVoiceSchema.parse(voiceInput);
+    validateCustomVoiceWav(audioBytes);
+    let attemptedId: string | null = null;
+    try {
+      const result = this.repository.importCustomVoiceRecord(voice, audioBytes, (inserted) => {
+        attemptedId = inserted.voice.id;
+        this.materializeProjection(inserted.voice, audioBytes);
+      });
+      return { status: result.status, voice: result.stored.voice };
+    } catch (error) {
+      if (attemptedId !== null) {
+        try {
+          this.removeProjection(attemptedId);
+        } catch {
+          // Best-effort cleanup of a partial projection after the row transaction rolled back.
+        }
+      }
+      throw error;
+    }
+  }
+
   private restorePersistedProjection(voiceId: string): void {
     try {
       const stored = this.repository.getStoredCustomVoice(voiceId);

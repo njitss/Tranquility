@@ -362,6 +362,37 @@ export interface UpdateCustomVoiceRecordInput {
   readonly orbSeed?: number;
 }
 
+export type ImportCustomVoiceRecordResult =
+  | {
+      readonly status: "imported" | "imported-copy";
+      readonly stored: StoredCustomVoice;
+    }
+  | { readonly status: "skipped-identical"; readonly stored: StoredCustomVoice };
+
+function customVoiceContentMatches(left: CustomVoice, right: CustomVoice): boolean {
+  const leftCreatedWith = left.createdWith;
+  const rightCreatedWith = right.createdWith;
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.language === right.language &&
+    left.source === right.source &&
+    (left.description ?? null) === (right.description ?? null) &&
+    (left.refText ?? null) === (right.refText ?? null) &&
+    left.orbPalette === right.orbPalette &&
+    left.orbSeed === right.orbSeed &&
+    left.durationSec === right.durationSec &&
+    left.createdAt === right.createdAt &&
+    left.updatedAt === right.updatedAt &&
+    left.playbackEngine === right.playbackEngine &&
+    ((leftCreatedWith === null && rightCreatedWith === null) ||
+      (leftCreatedWith !== null &&
+        rightCreatedWith !== null &&
+        leftCreatedWith.providerId === rightCreatedWith.providerId &&
+        leftCreatedWith.modelId === rightCreatedWith.modelId))
+  );
+}
+
 function parseCustomVoiceRow(row: CustomVoiceRow): StoredCustomVoice {
   const voice = CustomVoiceSchema.parse({
     id: row.id,
@@ -1483,6 +1514,40 @@ export class SqliteLibraryRepository
     }
     this.noteSyncTimestamp(voice.updatedAt);
     return stored;
+  }
+
+  importCustomVoiceRecord(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): ImportCustomVoiceRecordResult {
+    const candidate = CustomVoiceSchema.parse(voiceInput);
+    const existing = this.getStoredCustomVoice(candidate.id);
+    const audioSha256 = createHash("sha256").update(audioBytes).digest("hex");
+    if (existing) {
+      if (
+        existing.deletedAt === null &&
+        existing.audioSha256 === audioSha256 &&
+        customVoiceContentMatches(existing.voice, candidate)
+      ) {
+        return { status: "skipped-identical", stored: existing };
+      }
+      const now = this.nowIso();
+      const copy = CustomVoiceSchema.parse({
+        ...candidate,
+        id: randomUUID(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      return {
+        status: "imported-copy",
+        stored: this.insertCustomVoiceRecord(copy, audioBytes, onInserted),
+      };
+    }
+    return {
+      status: "imported",
+      stored: this.insertCustomVoiceRecord(candidate, audioBytes, onInserted),
+    };
   }
 
   updateCustomVoiceRecord(
