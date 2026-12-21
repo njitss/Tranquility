@@ -28,6 +28,8 @@ export const LIBRARY_RESTORED_COPY = "Library restored.";
 
 export const ICLOUD_DRIVE_OPTION_DESCRIPTION =
   "Sync with a folder in iCloud Drive. Tranquility creates the folder for you.";
+export const ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY =
+  "iCloud Drive isn’t available on this Mac. Turn on iCloud Drive in System Settings → Apple Account → iCloud, then check again.";
 
 export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
   "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";

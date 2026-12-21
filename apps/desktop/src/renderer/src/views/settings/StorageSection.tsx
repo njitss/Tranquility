@@ -31,6 +31,7 @@ import type {
   SyncFolderPickResult,
   SyncStateSnapshot,
 } from "@tranquility/shared";
+import { isICloudDriveFolderPath } from "@tranquility/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { ConnectedSyncPanel } from "./ConnectedSyncPanel.js";
@@ -52,6 +53,7 @@ import {
   GOOGLE_DRIVE_TIMEOUT_COPY,
   GOOGLE_DRIVE_WAITING_COPY,
   ICLOUD_DRIVE_OPTION_DESCRIPTION,
+  ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY,
   LIBRARY_RESTORED_COPY,
   RESTORE_FAILED_COPY,
   RESTORE_NEWER_BACKUP_COPY,
@@ -92,6 +94,8 @@ export interface StorageSectionProps {
   onConfirmRestore: (restoreToken: string) => Promise<LibraryBackupRestoreConfirmResult>;
   onCancelRestore: (restoreToken: string) => Promise<void>;
   onListGoogleDriveRemoteFiles?: () => Promise<GoogleDriveRemoteFilesResult>;
+  onOpenICloudSettings?: () => Promise<void> | void;
+  onDetectSyncFolders?: () => Promise<SyncFolderCandidate[]>;
   searchQuery?: string;
   isMacOS?: boolean;
 }
@@ -158,12 +162,19 @@ export function StorageSection({
   onConfirmRestore,
   onCancelRestore,
   onListGoogleDriveRemoteFiles,
+  onOpenICloudSettings,
+  onDetectSyncFolders,
   searchQuery = "",
   isMacOS = false,
 }: StorageSectionProps) {
   const [pickerBusy, setPickerBusy] = useState(false);
   const [connectingPath, setConnectingPath] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const connectInFlightRef = useRef(false);
+  const connectPathRef = useRef<((path: string) => Promise<void>) | null>(null);
+  const checkingICloudRef = useRef(false);
+  const [iCloudGuidanceOpen, setICloudGuidanceOpen] = useState(false);
+  const [checkingICloud, setCheckingICloud] = useState(false);
   const [localConnectError, setLocalConnectError] = useState<SyncConnectErrorReason | null>(null);
   const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false);
   const [googleDriveOutcomeState, setGoogleDriveOutcome] =
@@ -196,7 +207,7 @@ export function StorageSection({
 
   const effectiveConnecting = connecting || submitting;
   const googleDriveBusy = googleDriveConnecting;
-  const connectFlowBusy = effectiveConnecting || pickerBusy || googleDriveBusy;
+  const connectFlowBusy = effectiveConnecting || pickerBusy || googleDriveBusy || checkingICloud;
   const effectiveGoogleDrivePhase = googleDriveBusy
     ? (googleDriveConnectPhase ?? "connecting")
     : null;
@@ -204,9 +215,12 @@ export function StorageSection({
   const isConnected = syncState.phase !== "not-connected";
   const googleDriveConnected = isConnected && syncState.connectedProvider === "google-drive";
   const status = resolveStatus(syncState, effectiveConnecting || googleDriveBusy);
-  const iCloudCandidate =
-    candidates.find((candidate) => candidate.label.trim().toLowerCase() === "icloud drive") ?? null;
-  const iCloudConnecting = effectiveConnecting && connectingPath === iCloudCandidate?.path;
+  const findICloudCandidate = (list: readonly SyncFolderCandidate[]): SyncFolderCandidate | null =>
+    list.find((candidate) => candidate.label.trim().toLowerCase() === "icloud drive") ?? null;
+  const iCloudCandidate = findICloudCandidate(candidates);
+  const iCloudConnecting =
+    effectiveConnecting &&
+    (connectingPath === iCloudCandidate?.path || isICloudDriveFolderPath(connectingPath));
   const connectedFolderUsesICloud =
     iCloudCandidate !== null && syncState.connectedFolderPath === iCloudCandidate.path;
   const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
@@ -232,6 +246,7 @@ export function StorageSection({
     } else {
       setLocalConnectError(null);
       setGoogleDriveOutcome(null);
+      setICloudGuidanceOpen(false);
     }
   }, [isConnected]);
 
@@ -349,9 +364,10 @@ export function StorageSection({
   };
 
   const connectPath = async (path: string) => {
-    if (submitting || connecting || googleDriveConnecting || isConnected) {
+    if (connectInFlightRef.current || connecting || googleDriveConnecting || isConnected) {
       return;
     }
+    connectInFlightRef.current = true;
     setSubmitting(true);
     setConnectingPath(path);
     clearConnectError();
@@ -365,17 +381,65 @@ export function StorageSection({
     } catch {
       setLocalConnectError("folder-unavailable");
     } finally {
+      connectInFlightRef.current = false;
       setSubmitting(false);
       setConnectingPath(null);
     }
   };
+  connectPathRef.current = connectPath;
 
   const handleConnectIcloudDrive = () => {
-    if (!iCloudCandidate || connectFlowBusy || isConnected) {
+    if (connectFlowBusy || isConnected) {
       return;
     }
+    if (!iCloudCandidate) {
+      if (isMacOS) {
+        clearConnectError();
+        setICloudGuidanceOpen(true);
+      }
+      return;
+    }
+    setICloudGuidanceOpen(false);
     void connectPath(iCloudCandidate.path);
   };
+
+  const handleOpenICloudSettings = () => {
+    try {
+      void Promise.resolve(onOpenICloudSettings?.()).catch(() => {});
+    } catch {
+      // Opening System Settings is best-effort; guidance remains available.
+    }
+  };
+
+  const handleCheckICloudAgain = async () => {
+    if (checkingICloudRef.current || connectFlowBusy || isConnected) {
+      return;
+    }
+    checkingICloudRef.current = true;
+    setCheckingICloud(true);
+    clearConnectError();
+    try {
+      const detected = onDetectSyncFolders ? await onDetectSyncFolders() : candidates;
+      const candidate = findICloudCandidate(detected);
+      if (candidate) {
+        setICloudGuidanceOpen(false);
+        await connectPath(candidate.path);
+      }
+    } catch {
+      // Keep the calm guidance visible if re-checking fails.
+    } finally {
+      checkingICloudRef.current = false;
+      setCheckingICloud(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!iCloudGuidanceOpen || !iCloudCandidate || isConnected || connectFlowBusy) {
+      return;
+    }
+    setICloudGuidanceOpen(false);
+    void connectPathRef.current?.(iCloudCandidate.path);
+  }, [iCloudGuidanceOpen, iCloudCandidate, isConnected, connectFlowBusy]);
 
   const handleConnectGoogleDrive = async () => {
     if (connectFlowBusy || isConnected) {
@@ -631,7 +695,33 @@ export function StorageSection({
                               {iCloudConnecting ? "Connecting…" : "Connect"}
                             </Button>
                           }
-                        />
+                        >
+                          {iCloudGuidanceOpen && !iCloudCandidate ? (
+                            <div className="flex flex-col gap-1.5 rounded-default border border-outline-variant bg-surface-container-low px-2.5 py-2">
+                              <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
+                                {ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={handleOpenICloudSettings}
+                                >
+                                  Open iCloud Settings
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={checkingICloud || effectiveConnecting}
+                                  aria-busy={checkingICloud ? true : undefined}
+                                  onClick={() => void handleCheckICloudAgain()}
+                                >
+                                  {checkingICloud ? "Checking…" : "Check again"}
+                                </Button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </SyncProviderOptionCard>
                       </li>
                     ) : null}
                     <li>

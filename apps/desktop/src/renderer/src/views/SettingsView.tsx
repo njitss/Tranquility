@@ -514,6 +514,22 @@ export function SettingsView({
   const [googleDriveConnectPhase, setGoogleDriveConnectPhase] =
     useState<GoogleDriveConnectPhase | null>(null);
 
+  const refreshSyncCandidates = useCallback(async (): Promise<SyncFolderCandidate[]> => {
+    if (!bridge || typeof bridge.detectSyncFolders !== "function") {
+      return [];
+    }
+    try {
+      const nextCandidates = await bridge.detectSyncFolders();
+      if (Array.isArray(nextCandidates)) {
+        setSyncCandidates(nextCandidates);
+        return nextCandidates;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }, [bridge]);
+
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
@@ -733,6 +749,19 @@ export function SettingsView({
       active = false;
     };
   }, [bridge]);
+
+  useEffect(() => {
+    if (!open || !bridge || typeof bridge.detectSyncFolders !== "function") {
+      return;
+    }
+    const handleFocus = () => {
+      void refreshSyncCandidates();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [open, bridge, refreshSyncCandidates]);
 
   useEffect(() => {
     if (!bridge || typeof bridge.onGoogleDriveConnectPhaseChanged !== "function") {
@@ -1767,6 +1796,17 @@ export function SettingsView({
     }
   };
 
+  const handleOpenICloudSettings = async (): Promise<void> => {
+    if (!bridge || typeof bridge.openICloudSettings !== "function") {
+      return;
+    }
+    try {
+      await bridge.openICloudSettings();
+    } catch {
+      // Opening System Settings is best-effort; inline guidance remains available.
+    }
+  };
+
   const handleCancelGoogleDriveConnect = async (): Promise<void> => {
     if (!bridge || typeof bridge.cancelGoogleDriveConnect !== "function") {
       return;
@@ -1922,6 +1962,8 @@ export function SettingsView({
           onConfirmRestore={handleConfirmLibraryRestore}
           onCancelRestore={handleCancelLibraryRestore}
           onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
+          onOpenICloudSettings={handleOpenICloudSettings}
+          onDetectSyncFolders={refreshSyncCandidates}
           searchQuery={searchQuery}
           isMacOS={bridge?.platform === "darwin"}
         />
