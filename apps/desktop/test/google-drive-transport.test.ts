@@ -260,4 +260,60 @@ describe("GoogleDriveTransport", () => {
       reason: "unavailable",
     });
   });
+  it("maps additional validation and read/write error kinds deterministically", async () => {
+    const validationCases: Array<{
+      error: GoogleDriveApiError;
+      reason: string;
+      detail: string;
+      code: string;
+    }> = [
+      {
+        error: new GoogleDriveApiError("invalid", "INVALID", "invalid layout"),
+        reason: "invalid-layout",
+        detail: "google-drive-invalid-layout",
+        code: "INVALID",
+      },
+      {
+        error: new GoogleDriveApiError("write-failed", "EWRITE", "write failed"),
+        reason: "write-failed",
+        detail: "google-drive-write-failed",
+        code: "EWRITE",
+      },
+      {
+        error: new GoogleDriveApiError("rate-limit", "RATE", "limited"),
+        reason: "unavailable",
+        detail: "google-drive-unavailable",
+        code: "RATE",
+      },
+    ];
+    for (const entry of validationCases) {
+      const client = new FakeGoogleDriveClient();
+      client.failNext("list", entry.error);
+      await expect(new GoogleDriveTransport({ client }).validateFolder()).resolves.toMatchObject({
+        ok: false,
+        reason: entry.reason,
+        detail: entry.detail,
+        code: entry.code,
+      });
+    }
+
+    const client = new FakeGoogleDriveClient();
+    const transport = new GoogleDriveTransport({ client });
+    await transport.validateFolder();
+    client.failNext("upload", new GoogleDriveApiError("timeout", "ETIMEDOUT", "timeout"));
+    await expect(transport.writeSnapshot("device-timeout", "{}")).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "timeout", code: "ETIMEDOUT" },
+    });
+    client.failNext("upload", new GoogleDriveApiError("invalid", "EINVAL", "invalid"));
+    await expect(transport.writeSnapshot("device-invalid", "{}")).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "write-failed", code: "EINVAL" },
+    });
+    client.failNext("list", new GoogleDriveApiError("not-found", "NOT_FOUND", "missing", 404));
+    await expect(transport.scanSnapshots()).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "pending", code: "NOT_FOUND" },
+    });
+  });
 });

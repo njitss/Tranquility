@@ -37,7 +37,7 @@ export class FakeGoogleDriveClient implements GoogleDriveClient {
   readonly items = new Map<string, FakeDriveItem>();
   readonly requests: Array<{ operation: FakeOperation; detail: string }> = [];
   readonly hooks: FakeDriveHooks = {};
-  private readonly failures = new Map<FakeOperation, GoogleDriveApiError[]>();
+  private readonly failures = new Map<FakeOperation, Error[]>();
   private nextId = 1;
 
   private nextFileId(prefix = "file"): string {
@@ -48,7 +48,7 @@ export class FakeGoogleDriveClient implements GoogleDriveClient {
     this.requests.push({ operation, detail });
   }
 
-  failNext(operation: FakeOperation, error: GoogleDriveApiError): void {
+  failNext(operation: FakeOperation, error: Error): void {
     const queue = this.failures.get(operation) ?? [];
     queue.push(error);
     this.failures.set(operation, queue);

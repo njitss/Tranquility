@@ -838,4 +838,130 @@ describe("GoogleDriveApiClient", () => {
       code: "ABORTED",
     });
   });
+  it("maps nonstandard statuses, malformed bodies, pagination loops, token errors, Retry-After dates, and error-reason variants", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("bad request", { status: 400 }))
+      .mockResolvedValueOnce(new Response("teapot", { status: 418 }))
+      .mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+      .mockResolvedValueOnce(jsonResponse({ files: "invalid-shape" }, 200));
+    const client = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: fetchMock,
+      maxAttempts: 1,
+    });
+    await expect(client.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "invalid",
+      code: "BAD_REQUEST",
+    });
+    await expect(client.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "unavailable",
+      code: "HTTP_418",
+    });
+    await expect(client.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "invalid",
+      code: "INVALID_JSON",
+    });
+    await expect(client.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "invalid",
+      code: "INVALID_RESPONSE",
+    });
+
+    const bodylessBytes = new TextEncoder().encode(JSON.stringify({ files: [FILE_RESPONSE] }));
+    const bodylessResponse = {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: null,
+      arrayBuffer: async () => bodylessBytes.buffer,
+    } as unknown as Response;
+    const bodylessClient = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: vi.fn<typeof fetch>(async () => bodylessResponse),
+      maxAttempts: 1,
+    });
+    await expect(bodylessClient.listChildren("appDataFolder")).resolves.toEqual([FILE_RESPONSE]);
+
+    const loopFetch = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ files: [], nextPageToken: "repeated-token" }),
+    );
+    const loopClient = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: loopFetch,
+      maxAttempts: 1,
+    });
+    await expect(loopClient.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "invalid",
+      code: "PAGINATION_LOOP",
+    });
+
+    const genericTokenClient = new GoogleDriveApiClient({
+      getAccessToken: async () => {
+        throw new Error("token subsystem exploded");
+      },
+      fetch: vi.fn(),
+    });
+    await expect(genericTokenClient.listChildren("appDataFolder")).rejects.toMatchObject({
+      kind: "auth",
+      code: "TOKEN_UNAVAILABLE",
+    });
+
+    const futureRetryDate = new Date(Date.now() + 5 * 60_000).toUTCString();
+    const retryCases: Array<{ header: string; expectedDelays: number[] }> = [
+      { header: futureRetryDate, expectedDelays: [60_000] },
+      { header: "5", expectedDelays: [5_000] },
+      { header: "not-a-date", expectedDelays: [] },
+    ];
+    for (const retryCase of retryCases) {
+      const sleeps: number[] = [];
+      const retryFetch = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response("", { status: 429, headers: { "Retry-After": retryCase.header } }),
+        )
+        .mockResolvedValueOnce(jsonResponse({ files: [] }));
+      const retryClient = new GoogleDriveApiClient({
+        getAccessToken: async () => "token",
+        fetch: retryFetch,
+        maxAttempts: 2,
+        retryDelayMs: 0,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      });
+      await expect(retryClient.listChildren("appDataFolder")).resolves.toEqual([]);
+      expect(sleeps).toEqual(retryCase.expectedDelays);
+    }
+
+    const forbiddenCases: Array<{ body: string; kind: string }> = [
+      { body: "not-json", kind: "permission" },
+      {
+        body: JSON.stringify({ error: { details: [null, { reason: "rateLimitExceeded" }] } }),
+        kind: "rate-limit",
+      },
+      { body: JSON.stringify({ error: { status: "resourceExhausted" } }), kind: "rate-limit" },
+      {
+        body: JSON.stringify({ error: { reason: "insufficientPermissions" } }),
+        kind: "permission",
+      },
+      { body: JSON.stringify(null), kind: "permission" },
+    ];
+    for (const entry of forbiddenCases) {
+      const forbiddenFetch = vi.fn<typeof fetch>(
+        async () =>
+          new Response(entry.body, {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      const forbiddenClient = new GoogleDriveApiClient({
+        getAccessToken: async () => "token",
+        fetch: forbiddenFetch,
+        maxAttempts: 1,
+      });
+      await expect(forbiddenClient.listChildren("appDataFolder")).rejects.toMatchObject({
+        kind: entry.kind,
+      });
+    }
+  });
 });
