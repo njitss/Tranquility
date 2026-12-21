@@ -499,9 +499,9 @@ describe("StorageSection", () => {
     expect(within(card).getByText(`Last synced at ${formatted}`)).toBeVisible();
     expect(within(card).getByText("1 item still downloading")).toBeVisible();
 
-    const pathEl = within(card).getByText(`Sync folder: ${path}`);
+    const pathEl = within(card).getByText(`iCloud Drive: ${path}`);
     expect(pathEl).toHaveAttribute("title", path);
-    expect(pathEl).toHaveAttribute("aria-label", `Sync folder: ${path}`);
+    expect(pathEl).toHaveAttribute("aria-label", `iCloud Drive sync folder: ${path}`);
     expect(pathEl).toHaveClass("truncate");
 
     expect(within(card).queryByRole("list", { name: "Sync providers" })).not.toBeInTheDocument();
@@ -669,6 +669,111 @@ describe("StorageSection", () => {
       expect(within(card).getByRole("button", { name: "Disconnect" })).toBeEnabled();
       cleanup();
     }
+  });
+
+  it("keeps recognizing a connected iCloud Drive folder by path even when candidates disappear", () => {
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs/Tranquility";
+    const { rerender, props } = renderStorage({
+      candidates: CANDIDATES,
+      syncState: {
+        phase: "synced",
+        connectedFolderPath: iCloudPath,
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: null,
+      },
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    const expectICloudIdentity = () => {
+      const label = within(card).getByText(`iCloud Drive: ${iCloudPath}`);
+      expect(label).toHaveAttribute("title", iCloudPath);
+      expect(label).toHaveAttribute("aria-label", `iCloud Drive sync folder: ${iCloudPath}`);
+      expect(within(card).queryByText(`Sync folder: ${iCloudPath}`)).not.toBeInTheDocument();
+      expect(card.querySelector('svg[fill="currentColor"] path')).not.toBeNull();
+    };
+    expectICloudIdentity();
+
+    rerender(
+      <StorageSection
+        {...props}
+        candidates={[]}
+        syncState={{
+          phase: "synced",
+          connectedFolderPath: iCloudPath,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        }}
+      />,
+    );
+    expectICloudIdentity();
+  });
+
+  it("shows iCloud-specific unavailable copy with Open iCloud Settings and Sync now recovery", async () => {
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs";
+    const onOpenICloudSettings = vi.fn(async () => undefined);
+    const onSyncNow = vi.fn();
+    const { rerender, props } = renderStorage({
+      candidates: [],
+      onOpenICloudSettings,
+      onSyncNow,
+      syncState: {
+        phase: "error",
+        connectedFolderPath: iCloudPath,
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: "folder-unavailable",
+      },
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    expect(within(card).getByRole("alert")).toHaveTextContent(
+      "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Open iCloud Settings" }));
+    await waitFor(() => expect(onOpenICloudSettings).toHaveBeenCalledTimes(1));
+    const syncNow = within(card).getByRole("button", { name: "Sync now" });
+    expect(syncNow).toBeEnabled();
+    fireEvent.click(syncNow);
+    expect(onSyncNow).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <StorageSection
+        {...props}
+        candidates={[]}
+        syncState={{
+          phase: "synced",
+          connectedFolderPath: iCloudPath,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        }}
+      />,
+    );
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(card).getByRole("status")).toHaveTextContent("Synced");
+    expect(within(card).getByText(`iCloud Drive: ${iCloudPath}`)).toBeVisible();
+  });
+
+  it("keeps non-unavailable iCloud sync errors honest and recoverable", () => {
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs";
+    renderStorage({
+      candidates: [],
+      syncState: {
+        phase: "error",
+        connectedFolderPath: iCloudPath,
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: "permission-denied",
+      },
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    expect(within(card).getByRole("alert")).toHaveTextContent(
+      "Tranquility can’t access the iCloud Drive folder. Check Files and Folders permission in System Settings.",
+    );
+    expect(
+      within(card).queryByRole("button", { name: "Open iCloud Settings" }),
+    ).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Sync now" })).toBeEnabled();
   });
 
   it("renders the Library Backup card with description and compact actions in every sync state", () => {
@@ -1247,7 +1352,7 @@ describe("StorageSection", () => {
       connectError: "permission-denied",
     });
     const card = screen.getByTestId("sync-backup-card");
-    expect(within(card).getByText(`Sync folder: ${CANDIDATES[0].path}`)).toBeVisible();
+    expect(within(card).getByText(`iCloud Drive: ${CANDIDATES[0].path}`)).toBeVisible();
     expect(within(card).queryByRole("list", { name: "Sync providers" })).not.toBeInTheDocument();
     expect(
       within(card).queryByRole("region", { name: "iCloud Drive sync option" }),
@@ -2191,7 +2296,7 @@ describe("SettingsView Storage integration", () => {
       });
     });
     expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
-      "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+      "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
     );
     expect(within(backupCard).getByRole("status")).toHaveTextContent("Library restored.");
     expect(within(backupCard).queryByRole("alert")).not.toBeInTheDocument();
@@ -2236,9 +2341,9 @@ describe("SettingsView Storage integration", () => {
       });
     });
     expect(within(card).getByRole("alert")).toHaveTextContent(
-      "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+      "This iCloud Drive sync folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
     );
-    expect(within(card).queryByText(/Sync folder:/)).toBeInTheDocument();
+    expect(within(card).queryByText(/iCloud Drive:/)).toBeInTheDocument();
   });
 
   it("keeps the inline disconnect confirmation busy and open until bridge disconnect resolves", async () => {

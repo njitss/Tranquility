@@ -105,6 +105,24 @@ export const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"
   "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
 };
 
+export const ICLOUD_DRIVE_SYNC_ERROR_COPY: Record<
+  NonNullable<SyncStateSnapshot["errorReason"]>,
+  string
+> = {
+  "folder-unavailable":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "provider-timeout":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "permission-denied":
+    "Tranquility can’t access the iCloud Drive folder. Check Files and Folders permission in System Settings.",
+  "newer-format":
+    "This iCloud Drive sync folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in the iCloud Drive folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed":
+    "Couldn’t save changes to the iCloud Drive folder. Your Library is safe on this Mac.",
+};
+
 export const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<
   NonNullable<SyncStateSnapshot["errorReason"]>,
   string

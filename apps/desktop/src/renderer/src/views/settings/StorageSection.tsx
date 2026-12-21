@@ -53,6 +53,7 @@ import {
   GOOGLE_DRIVE_TIMEOUT_COPY,
   GOOGLE_DRIVE_WAITING_COPY,
   ICLOUD_DRIVE_OPTION_DESCRIPTION,
+  ICLOUD_DRIVE_SYNC_ERROR_COPY,
   ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY,
   LIBRARY_RESTORED_COPY,
   RESTORE_FAILED_COPY,
@@ -106,12 +107,20 @@ interface StatusPresentation {
   busy: boolean;
 }
 
-function resolveStatus(syncState: SyncStateSnapshot, connecting: boolean): StatusPresentation {
+function resolveStatus(
+  syncState: SyncStateSnapshot,
+  connecting: boolean,
+  connectedFolderUsesICloud: boolean,
+): StatusPresentation {
   if (connecting) {
     return { label: "Connecting…", detail: null, busy: true };
   }
   const errorCopy =
-    syncState.connectedProvider === "google-drive" ? GOOGLE_DRIVE_SYNC_ERROR_COPY : SYNC_ERROR_COPY;
+    syncState.connectedProvider === "google-drive"
+      ? GOOGLE_DRIVE_SYNC_ERROR_COPY
+      : connectedFolderUsesICloud
+        ? ICLOUD_DRIVE_SYNC_ERROR_COPY
+        : SYNC_ERROR_COPY;
   switch (syncState.phase) {
     case "not-connected":
       return { label: "Not connected", detail: null, busy: false };
@@ -214,15 +223,20 @@ export function StorageSection({
   const effectiveConnectError = connectError ?? localConnectError;
   const isConnected = syncState.phase !== "not-connected";
   const googleDriveConnected = isConnected && syncState.connectedProvider === "google-drive";
-  const status = resolveStatus(syncState, effectiveConnecting || googleDriveBusy);
   const findICloudCandidate = (list: readonly SyncFolderCandidate[]): SyncFolderCandidate | null =>
     list.find((candidate) => candidate.label.trim().toLowerCase() === "icloud drive") ?? null;
   const iCloudCandidate = findICloudCandidate(candidates);
+  const connectedFolderUsesICloud =
+    isICloudDriveFolderPath(syncState.connectedFolderPath) ||
+    (iCloudCandidate !== null && syncState.connectedFolderPath === iCloudCandidate.path);
+  const status = resolveStatus(
+    syncState,
+    effectiveConnecting || googleDriveBusy,
+    connectedFolderUsesICloud,
+  );
   const iCloudConnecting =
     effectiveConnecting &&
     (connectingPath === iCloudCandidate?.path || isICloudDriveFolderPath(connectingPath));
-  const connectedFolderUsesICloud =
-    iCloudCandidate !== null && syncState.connectedFolderPath === iCloudCandidate.path;
   const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
   const statusBadgeIcon = status.busy
     ? LoaderCircle
@@ -842,6 +856,7 @@ export function StorageSection({
                   remoteFilesState={remoteFilesState}
                   onToggleRemoteFiles={handleToggleRemoteFiles}
                   onRetryRemoteFiles={() => void loadRemoteFiles()}
+                  onOpenICloudSettings={handleOpenICloudSettings}
                 />
               )}
             </div>
