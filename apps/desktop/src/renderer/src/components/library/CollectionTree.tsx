@@ -227,7 +227,9 @@ export function CollectionTree({
                       <CollectionIconRenderer
                         icon={collection.icon}
                         size="sm"
-                        className={isActive && collection.icon === null ? "text-primary" : undefined}
+                        className={
+                          isActive && collection.icon === null ? "text-primary" : undefined
+                        }
                       />
                     </button>
                     <button
