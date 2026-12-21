@@ -40,6 +40,18 @@ _Avoid_: Saved Page, pin
 A contiguous span of text selected by the user inside the **Reading Room**.
 _Avoid_: Selection, excerpt, snippet
 
+**Cloud Sync**:
+Keeping the **Library** and its EPUB and cover files consistent across Macs through a connected **Sync Provider**.
+_Avoid_: Cloud storage, remote cloud server, iCloud storage
+
+**Sync Provider**:
+The destination connected for **Cloud Sync**: Google Drive, iCloud Drive, or Another Folder.
+_Avoid_: Cloud backend, storage provider, remote
+
+**Remote Books**:
+The read-only list of books currently stored by **Cloud Sync** on the connected **Sync Provider**.
+_Avoid_: Remote files, cloud files, encrypted names
+
 **Settings**:
 The configuration workspace for inference worker status, general preferences, Appearance (**App Theme** and **Reader Theme** customization), **Dictation**, and **Read-Aloud** parameters.
 _Avoid_: Model Deck, Preferences panel
@@ -63,6 +75,10 @@ _Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 **Read-Aloud**:
 Text-to-speech playback of written text.
 _Avoid_: Speech synthesis; use “Narration” only for per-book **Narration Settings** and their controls, not as a synonym for the Read-Aloud feature
+
+**Read-Aloud Highlight**:
+The transient visual highlight that follows the sentence currently being spoken during **Read-Aloud**.
+_Avoid_: TTS highlight, sentence highlighting, karaoke highlight
 
 **Pronunciation Lexicon**:
 A **Settings**-managed collection of word or phrase → phonetic respelling entries applied only to **Read-Aloud** synthesis without altering the EPUB text.
