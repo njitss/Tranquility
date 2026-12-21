@@ -417,7 +417,9 @@ describe("AppShell", () => {
         expect(iconAndName).toContainElement(
           within(row).getByRole("button", { name: "Change icon for Collection test" }),
         );
-        expect(iconAndName).toContainElement(within(row).getByRole("button", { name: /^test$/ }));
+        const nameButton = within(row).getByRole("button", { name: /^test$/ });
+        expect(iconAndName).toContainElement(nameButton);
+        expect(nameButton).toHaveClass("justify-start");
       }
 
       fireEvent.click(
