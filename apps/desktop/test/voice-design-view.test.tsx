@@ -5,15 +5,8 @@ import {
   CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
   CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
   CUSTOM_VOICE_BASE_PROVIDER_ID,
-  CUSTOM_VOICE_DESIGN_MODEL_ID,
-  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
-  CUSTOM_VOICE_PLAYBACK_ENGINE,
-  type CustomVoice,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
-  type ModelDescriptor,
-  type ProviderDescriptor,
-  type TranquilityBridge,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeFloat32To24kMonoWav } from "../src/renderer/src/lib/wav-encoder.js";
@@ -24,153 +17,14 @@ import {
   stubMediaDevices,
   stubPlaybackAudio,
 } from "./helpers/audio-mocks.js";
-
-function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
-  return {
-    workerConnected: true,
-    workerHealth: {
-      status: "ok",
-      version: "0.1.0",
-      pid: 1,
-      mock_mode: false,
-      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-      active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-      playback_state: "idle",
-    },
-    providers: {
-      stt: [],
-      tts: [
-        {
-          id: "qwen3-tts-base",
-          name: "Custom Voices",
-          kind: "tts",
-          installed: true,
-          capabilities: {
-            streaming_input: false,
-            streaming_output: true,
-            native_speed: false,
-            native_pitch: false,
-            expressiveness: true,
-            voice_cloning: true,
-            offline: true,
-          },
-          supported_languages: ["en", "de"],
-          voices: [],
-          models: [],
-        },
-      ],
-    },
-    overlay: {
-      phase: "idle",
-      subtitle: null,
-      sessionId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: null,
-    },
-    permissions: {
-      microphone: "granted",
-      accessibility: "granted",
-      inputMonitoring: "granted",
-      postEvent: "granted",
-    },
-    readAloudShortcut: {
-      active: "Option+Fn",
-      optionFnAvailable: true,
-      fallbackAvailable: true,
-      optionFnReason: null,
-    },
-    modelDownloads: {},
-    ...overrides,
-  };
-}
-
-function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
-  return {
-    id: "voice-1",
-    name: "Calm Clara",
-    language: "en",
-    source: "designed",
-    description: "Warm British studio voice",
-    refText: "Good evening.",
-    orbPalette: "sage",
-    orbSeed: 4.2,
-    durationSec: 7.0,
-    createdAt: "2026-12-17T10:00:00.000Z",
-    updatedAt: "2026-12-17T10:00:00.000Z",
-    createdWith: {
-      providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
-      modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
-    },
-    playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
-    ...overrides,
-  };
-}
-
-function makeTtsModel(
-  providerId: string,
-  id: string,
-  name: string,
-  installed: boolean,
-): ModelDescriptor {
-  return {
-    id,
-    name,
-    provider_id: providerId,
-    kind: "tts",
-    installed,
-    size_bytes: null,
-    state: "unloaded",
-    supported_languages: ["en"],
-    voices: [],
-    hardware: {
-      cpu: true,
-      cuda: false,
-      mps: true,
-      estimated_ram_mb: 100,
-      compatible: true,
-      reason: null,
-    },
-    settings_schema: {
-      type: "object",
-      properties: {},
-      required: [],
-      additionalProperties: false,
-    },
-  };
-}
-
-function makeTtsProvider(id: string, name: string, models: ModelDescriptor[]): ProviderDescriptor {
-  return {
-    id,
-    name,
-    kind: "tts",
-    version: "1.0.0",
-    description: `${name} Speech Engine`,
-    capabilities: {
-      streaming_input: false,
-      streaming_output: true,
-      native_speed: false,
-      native_pitch: false,
-      voice_cloning: true,
-      offline: true,
-      expressiveness: false,
-    },
-    supported_languages: ["en"],
-    voices: [],
-    settings_schema: {
-      type: "object",
-      properties: {},
-      required: [],
-      additionalProperties: false,
-    },
-    models,
-    active_model_id: null,
-    state: "unloaded",
-    error_message: null,
-  };
-}
+import {
+  createTestCustomVoice,
+  createTestDesktopState,
+  createTestModelDescriptor,
+  createTestProviderDescriptor,
+  createTestVoiceDesignBridge,
+  createTestWorkerHealth,
+} from "./helpers/voice-design-fixtures.js";
 
 describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
   afterEach(() => {
@@ -178,7 +32,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
-    const voice = makeSampleVoice();
+    const voice = createTestCustomVoice();
     const listCustomVoices = vi.fn().mockResolvedValue([voice]);
     const updateCustomVoice = vi
       .fn()
@@ -187,14 +41,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const getCustomVoiceAudio = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices,
-      updateCustomVoice,
-      deleteCustomVoice,
-      getCustomVoiceAudio,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices,
+        updateCustomVoice,
+        deleteCustomVoice,
+        getCustomVoiceAudio,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -261,8 +115,8 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("shows Custom Voice provenance labels and passive missing-Model status without starting downloads", async () => {
-    const designed = makeSampleVoice({ id: "voice-designed", name: "Designed Voice" });
-    const clonedInstalled = makeSampleVoice({
+    const designed = createTestCustomVoice({ id: "voice-designed", name: "Designed Voice" });
+    const clonedInstalled = createTestCustomVoice({
       id: "voice-cloned-installed",
       name: "Cloned Installed",
       source: "cloned",
@@ -271,7 +125,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
         modelId: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
       },
     });
-    const clonedMissing = makeSampleVoice({
+    const clonedMissing = createTestCustomVoice({
       id: "voice-cloned-missing",
       name: "Cloned Missing",
       source: "cloned",
@@ -280,66 +134,60 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
         modelId: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
       },
     });
-    const clonedWithoutModel = makeSampleVoice({
+    const clonedWithoutModel = createTestCustomVoice({
       id: "voice-cloned-no-model",
       name: "Cloned Without Model",
       source: "cloned",
       createdWith: null,
     });
-    const clonedUnknown = makeSampleVoice({
+    const clonedUnknown = createTestCustomVoice({
       id: "voice-cloned-unknown",
       name: "Cloned Unknown",
       source: "cloned",
       createdWith: { providerId: "other-engine", modelId: "other/model" },
     });
 
-    const state = makeBaseState({
+    const state = createTestDesktopState({
+      workerHealth: createTestWorkerHealth({ voice_design_model_installed: true }),
       providers: {
         stt: [],
         tts: [
-          makeTtsProvider(CUSTOM_VOICE_BASE_PROVIDER_ID, "Custom Voices", [
-            makeTtsModel(
-              CUSTOM_VOICE_BASE_PROVIDER_ID,
-              CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
-              "Qwen3-TTS 1.7B Base",
-              true,
-            ),
-            makeTtsModel(
-              CUSTOM_VOICE_BASE_PROVIDER_ID,
-              CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
-              "Qwen3-TTS 0.6B Base",
-              false,
-            ),
-          ]),
-          makeTtsProvider(CUSTOM_VOICE_DESIGN_PROVIDER_ID, "Voice Design", [
-            makeTtsModel(
-              CUSTOM_VOICE_DESIGN_PROVIDER_ID,
-              CUSTOM_VOICE_DESIGN_MODEL_ID,
-              "Qwen3-TTS Voice Design",
-              true,
-            ),
-          ]),
+          createTestProviderDescriptor({
+            models: [
+              createTestModelDescriptor({
+                id: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+                name: "Qwen3-TTS 1.7B Base (8-bit)",
+                installed: true,
+              }),
+              createTestModelDescriptor({
+                id: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+                name: "Qwen3-TTS 0.6B Base (8-bit)",
+                installed: false,
+              }),
+            ],
+          }),
         ],
       },
     });
     const loadModel = vi.fn();
     const deleteModelCache = vi.fn();
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(state),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi
-        .fn()
-        .mockResolvedValue([
-          designed,
-          clonedInstalled,
-          clonedMissing,
-          clonedWithoutModel,
-          clonedUnknown,
-        ]),
-      loadModel,
-      deleteModelCache,
-    } as unknown as TranquilityBridge;
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      state,
+      overrides: {
+        listCustomVoices: vi
+          .fn()
+          .mockResolvedValue([
+            designed,
+            clonedInstalled,
+            clonedMissing,
+            clonedWithoutModel,
+            clonedUnknown,
+          ]),
+        loadModel,
+        deleteModelCache,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -354,6 +202,24 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       within(designedCard).getByText("Created with Qwen3-TTS Voice Design"),
     ).toBeInTheDocument();
     expect(within(designedCard).queryByText("Model not installed")).toBeNull();
+
+    // Voice Design installation status comes from worker health, not a provider descriptor.
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          ...state,
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: false }),
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /Designed Voice/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+    act(() => {
+      emitState(state);
+    });
 
     const installedCard = screen.getByRole("button", { name: /Cloned Installed/i });
     expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();
@@ -390,18 +256,92 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(deleteModelCache).not.toHaveBeenCalled();
   });
 
-  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
-    const voice = makeSampleVoice({ id: "voice-mock" });
-    const mockOnlyState = makeBaseState({
-      workerHealth: {
-        status: "ok",
-        version: "0.1.0",
-        pid: 1,
-        mock_mode: true,
-        active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-        active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-        playback_state: "idle",
+  it("suppresses missing-Model status until worker Model availability is known", async () => {
+    const designed = createTestCustomVoice({ id: "voice-designed", name: "Designed Voice" });
+    const clonedMissing = createTestCustomVoice({
+      id: "voice-cloned-missing",
+      name: "Cloned Missing",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
       },
+    });
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        getState: vi.fn(() => new Promise<DesktopAppState>(() => {})),
+        listCustomVoices: vi.fn().mockResolvedValue([designed, clonedMissing]),
+      },
+    });
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const designedCard = await screen.findByRole("button", { name: /Designed Voice/i });
+    expect(within(designedCard).queryByText("Model not installed")).toBeNull();
+    expect(
+      within(screen.getByRole("button", { name: /Cloned Missing/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          workerConnected: false,
+          workerHealth: null,
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByRole("button", { name: /Cloned Missing/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    // Older worker health without Voice Design availability suppresses that passive status.
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: undefined }),
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    act(() => {
+      emitState(createTestDesktopState());
+    });
+    expect(
+      within(screen.getByRole("button", { name: /Designed Voice/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("button", { name: /Cloned Missing/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
+    const voice = createTestCustomVoice({ id: "voice-mock" });
+    const mockOnlyState = createTestDesktopState({
+      workerHealth: createTestWorkerHealth({ mock_mode: true }),
       providers: { stt: [], tts: [] },
     });
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
@@ -414,11 +354,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
         voiceId: "voice-mock",
       },
     };
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(mockOnlyState),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      state: mockOnlyState,
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
 
     const { rerender } = render(
       <VoiceDesignView
@@ -453,15 +394,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
 
     // Preserves 0.6B base model when user already selected qwen3-tts-base 0.6B
     onUpdateSettings.mockClear();
+    const { bridge: baseModelBridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
     rerender(
       <VoiceDesignView
-        bridge={
-          {
-            getState: vi.fn().mockResolvedValue(makeBaseState()),
-            onStateChanged: vi.fn().mockReturnValue(() => {}),
-            listCustomVoices: vi.fn().mockResolvedValue([voice]),
-          } as unknown as TranquilityBridge
-        }
+        bridge={baseModelBridge}
         settings={{
           ...DEFAULT_APP_SETTINGS,
           tts: {
@@ -501,15 +441,17 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     });
     stubAudioContext({ decodeAudioData: decodeAudioMock });
 
-    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice({ source: "cloned" }));
+    const createCustomVoice = vi
+      .fn()
+      .mockResolvedValue(createTestCustomVoice({ source: "cloned" }));
     const requestMicrophonePermission = vi.fn().mockResolvedValue("denied");
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      createCustomVoice,
-      requestMicrophonePermission,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        createCustomVoice,
+        requestMicrophonePermission,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -568,7 +510,6 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   it("hides in-box suggestion pills on input, runs Design -> Generate Preview -> Save, and guards short previews", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const previewB64 = Buffer.from(wavBytes).toString("base64");
-    let stateListener: ((state: DesktopAppState) => void) | null = null;
 
     const previewVoiceDesign = vi
       .fn()
@@ -589,19 +530,16 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
       cancelled: true,
     });
-    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice());
+    const createCustomVoice = vi.fn().mockResolvedValue(createTestCustomVoice());
 
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockImplementation((listener) => {
-        stateListener = listener;
-        return () => {};
-      }),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      previewVoiceDesign,
-      cancelModelDownload,
-      createCustomVoice,
-    } as unknown as TranquilityBridge;
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        previewVoiceDesign,
+        cancelModelDownload,
+        createCustomVoice,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -628,8 +566,8 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
 
     // Simulate inline VoiceDesign download progress + Cancel button
     act(() => {
-      stateListener?.(
-        makeBaseState({
+      emitState(
+        createTestDesktopState({
           modelDownloads: {
             "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
               type: "model_download_progress",
@@ -690,7 +628,6 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   it("surfaces workspace errors for missing fields, invalid uploads/drops, preview/save failures, download cancellation, and audition playback", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const previewB64 = Buffer.from(wavBytes).toString("base64");
-    let stateListener: ((state: DesktopAppState) => void) | null = null;
     const previewVoiceDesign = vi
       .fn()
       .mockRejectedValueOnce(new Error("preview failed"))
@@ -702,17 +639,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       });
     const createCustomVoice = vi.fn().mockRejectedValue(new Error("save failed"));
     const cancelModelDownload = vi.fn().mockRejectedValue(new Error("cancel failed"));
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockImplementation((listener) => {
-        stateListener = listener;
-        return () => {};
-      }),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      previewVoiceDesign,
-      createCustomVoice,
-      cancelModelDownload,
-    } as unknown as TranquilityBridge;
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        previewVoiceDesign,
+        createCustomVoice,
+        cancelModelDownload,
+      },
+    });
 
     const { fakeAudio } = stubPlaybackAudio();
     fakeAudio.play.mockRejectedValueOnce(new Error("playback failed"));
@@ -779,8 +713,8 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(await screen.findByRole("alert")).toHaveTextContent("preview failed");
 
     act(() => {
-      stateListener?.(
-        makeBaseState({
+      emitState(
+        createTestDesktopState({
           modelDownloads: {
             "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
               type: "model_download_progress",
@@ -837,12 +771,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
     stubMediaDevices({ getUserMedia });
     const audioContext = stubAudioContext();
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      requestMicrophonePermission: vi.fn().mockResolvedValue("granted"),
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        requestMicrophonePermission: vi.fn().mockResolvedValue("granted"),
+      },
+    });
 
     const { unmount } = render(
       <VoiceDesignView
@@ -885,7 +819,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("exercises SavedVoiceModal playback, edit cancel, and update/activate/delete failures", async () => {
-    const voice = makeSampleVoice({ description: undefined, refText: undefined });
+    const voice = createTestCustomVoice({ description: undefined, refText: undefined });
     const { fakeAudio } = stubPlaybackAudio();
     const getCustomVoiceAudio = vi
       .fn()
@@ -894,14 +828,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const updateCustomVoice = vi.fn().mockRejectedValueOnce(new Error("update failed"));
     const deleteCustomVoice = vi.fn().mockRejectedValueOnce(new Error("delete failed"));
     const onUpdateSettings = vi.fn().mockRejectedValueOnce(new Error("activate failed"));
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-      getCustomVoiceAudio,
-      updateCustomVoice,
-      deleteCustomVoice,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+        getCustomVoiceAudio,
+        updateCustomVoice,
+        deleteCustomVoice,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -956,12 +890,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("handles missing optional Custom Voice bridges during modal playback, edit, and discard", async () => {
-    const voice = makeSampleVoice();
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-    } as unknown as TranquilityBridge;
+    const voice = createTestCustomVoice();
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
 
     render(
       <VoiceDesignView

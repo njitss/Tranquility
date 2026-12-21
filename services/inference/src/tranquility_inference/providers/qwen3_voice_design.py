@@ -122,6 +122,10 @@ class Qwen3VoiceDesignPreviewer:
     def is_loaded(self) -> bool:
         return self._model is not None
 
+    @property
+    def is_model_installed(self) -> bool:
+        return bool(self._cache_probe(QWEN3_VOICE_DESIGN_MODEL_ID))
+
     async def unload(self) -> None:
         async with self._lock:
             self._model = None

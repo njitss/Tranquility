@@ -48,6 +48,7 @@ describe("@tranquility/shared contracts and fixtures", () => {
   it("validates health fixture", () => {
     const parsed = HealthResponseSchema.parse(loadFixture("health.json"));
     expect(parsed.status).toBe("ok");
+    expect(parsed.voice_design_model_installed).toBe(false);
     expect(parsed.active_stt.state).toBe("ready");
     expect(parsed.active_tts.state).toBe("unloaded");
   });

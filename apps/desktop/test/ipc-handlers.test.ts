@@ -1136,6 +1136,18 @@ describe("registerIpcHandlers", () => {
     );
 
     expect(() => invoke(IPC_CHANNELS.VOICES_CREATE, { name: "" })).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.VOICES_CREATE, {
+        name: "Injected Provenance",
+        language: "en",
+        source: "cloned",
+        wavBytes: new Uint8Array([82, 73, 70, 70]),
+        createdWith: {
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        },
+      }),
+    ).toThrow();
     expect(() => invoke(IPC_CHANNELS.VOICES_UPDATE, { id: "../bad" })).toThrow();
     expect(() => invoke(IPC_CHANNELS.VOICES_DELETE, "../bad")).toThrow();
     expect(() => invoke(IPC_CHANNELS.VOICES_GET_AUDIO, "a/b")).toThrow();

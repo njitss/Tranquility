@@ -317,16 +317,20 @@ describe("CustomVoiceStore", () => {
     const store = new CustomVoiceStore({ voicesDir });
     const wavBytes = buildPcmWav({ durationSec: 4.0 });
 
-    const clonedWithModel = store.create({
-      name: "Base Voice",
-      language: "en",
-      source: "cloned",
-      createdWith: {
-        providerId: "qwen3-tts-base",
-        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+    const clonedWithModel = store.create(
+      {
+        name: "Base Voice",
+        language: "en",
+        source: "cloned",
+        wavBytes,
       },
-      wavBytes,
-    });
+      {
+        createdWith: {
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+        },
+      },
+    );
     expect(clonedWithModel.createdWith).toEqual({
       providerId: "qwen3-tts-base",
       modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",

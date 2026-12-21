@@ -25,6 +25,7 @@ export const HealthResponseSchema = z.object({
   version: z.string(),
   pid: z.number().int().positive(),
   mock_mode: z.boolean(),
+  voice_design_model_installed: z.boolean().optional(),
   active_stt: ActiveSlotStatusSchema,
   active_tts: ActiveSlotStatusSchema,
   playback_state: PlaybackStatusSchema,

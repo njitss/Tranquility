@@ -108,6 +108,7 @@ class HealthResponse(StrictModel):
     version: str
     pid: int = Field(gt=0)
     mock_mode: bool
+    voice_design_model_installed: bool = False
     active_stt: ActiveSlotStatus
     active_tts: ActiveSlotStatus
     playback_state: PlaybackStatus

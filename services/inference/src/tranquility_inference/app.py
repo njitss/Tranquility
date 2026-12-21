@@ -137,6 +137,9 @@ def create_app(
             version=__version__,
             pid=os.getpid(),
             mock_mode=config.mock_mode,
+            voice_design_model_installed=(
+                False if config.mock_mode else resolved_voice_design.is_model_installed
+            ),
             active_stt=resolved_lifecycle.slot_status("stt"),
             active_tts=resolved_lifecycle.slot_status("tts"),
             playback_state=resolved_queue.status,

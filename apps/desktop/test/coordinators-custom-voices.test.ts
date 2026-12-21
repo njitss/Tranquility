@@ -5,36 +5,44 @@ import {
   createControllerHarness,
 } from "./helpers/coordinators-fixtures.js";
 
+function buildCustomVoiceWav(durationSec = 3.5): Uint8Array {
+  const dataSize = Math.round(24000 * durationSec) * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  const writeAscii = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 24000, true);
+  view.setUint32(28, 48000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataSize, true);
+  return bytes;
+}
+
 afterEach(cleanupControllerHarnessDirs);
 
 describe("Custom Voices coordination", () => {
   it("records Custom Voice provenance from the active Speech Engine and keeps it immutable on update", async () => {
-    const buildWav = (durationSec = 3.5) => {
-      const dataSize = Math.round(24000 * durationSec) * 2;
-      const buf = new ArrayBuffer(44 + dataSize);
-      const view = new DataView(buf);
-      const bytes = new Uint8Array(buf);
-      const writeAscii = (off: number, s: string) => {
-        for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
-      };
-      writeAscii(0, "RIFF");
-      view.setUint32(4, 36 + dataSize, true);
-      writeAscii(8, "WAVE");
-      writeAscii(12, "fmt ");
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, 24000, true);
-      view.setUint32(28, 48000, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      writeAscii(36, "data");
-      view.setUint32(40, dataSize, true);
-      return bytes;
-    };
-
-    const { controller } = await createControllerHarness();
-    const wav = buildWav();
+    const { controller, workerClient } = await createControllerHarness({
+      configureWorker: (worker) => {
+        worker.voiceDesignModelInstalled = true;
+      },
+    });
+    expect(controller.getState().workerHealth?.voice_design_model_installed).toBe(true);
+    workerClient.voiceDesignModelInstalled = false;
+    await controller.refreshWorker();
+    expect(controller.getState().workerHealth?.voice_design_model_installed).toBe(false);
+    const wav = buildCustomVoiceWav();
 
     const designed = await controller.createCustomVoice({
       name: "Designed Voice",
@@ -105,30 +113,6 @@ describe("Custom Voices coordination", () => {
   });
 
   it("manages Custom Voices, refreshes worker providers, falls back to Kokoro on active deletion, and requests mic permission", async () => {
-    const buildWav = (durationSec = 3.5) => {
-      const dataSize = Math.round(24000 * durationSec) * 2;
-      const buf = new ArrayBuffer(44 + dataSize);
-      const view = new DataView(buf);
-      const bytes = new Uint8Array(buf);
-      const writeAscii = (off: number, s: string) => {
-        for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
-      };
-      writeAscii(0, "RIFF");
-      view.setUint32(4, 36 + dataSize, true);
-      writeAscii(8, "WAVE");
-      writeAscii(12, "fmt ");
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, 24000, true);
-      view.setUint32(28, 48000, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      writeAscii(36, "data");
-      view.setUint32(40, dataSize, true);
-      return bytes;
-    };
-
     const { controller, workerClient, adapters } = await createControllerHarness();
     const initialListCalls = workerClient.listProvidersCalls;
 
@@ -141,7 +125,7 @@ describe("Custom Voices coordination", () => {
     expect(preview.sample_rate).toBe(24000);
     expect(workerClient.previewCalls).toHaveLength(1);
 
-    const wav = buildWav(3.5);
+    const wav = buildCustomVoiceWav();
     const createdA = await controller.createCustomVoice({
       name: "Voice A",
       language: "en",

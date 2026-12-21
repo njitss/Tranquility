@@ -96,6 +96,18 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(clonedCreate.name).toBe("My Cloned Voice");
     expect(clonedCreate.refText).toBeUndefined();
     expect(clonedCreate.wavBytes).toBeInstanceOf(Uint8Array);
+    expect(() =>
+      CreateCustomVoiceRequestSchema.parse({
+        name: "Injected Provenance",
+        language: "en",
+        source: "cloned",
+        wavBytes: new Uint8Array([82, 73, 70, 70]),
+        createdWith: {
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        },
+      }),
+    ).toThrow();
 
     const updated = UpdateCustomVoiceRequestSchema.parse({
       id: "voice-1",

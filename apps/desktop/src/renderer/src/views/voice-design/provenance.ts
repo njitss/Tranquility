@@ -28,18 +28,32 @@ export function formatCustomVoiceProvenance(createdWith: CustomVoiceProvenance |
   return `Created with ${createdWith.modelId}`;
 }
 
+export interface CustomVoiceModelAvailability {
+  providers: readonly ProviderDescriptor[];
+  voiceDesignModelInstalled?: boolean;
+}
+
 /**
  * Returns whether the creation Model linked to a Custom Voice is installed locally.
  * A Custom Voice without a creation Model has no linked Model to check.
+ * Returns null when local Model availability is not yet known.
  */
 export function isCustomVoiceModelInstalled(
   createdWith: CustomVoiceProvenance | null,
-  providers: readonly ProviderDescriptor[],
-): boolean {
+  availability: CustomVoiceModelAvailability | null,
+): boolean | null {
   if (!createdWith) {
     return true;
   }
-  const provider = providers.find((candidate) => candidate.id === createdWith.providerId);
+  if (!availability) {
+    return null;
+  }
+  if (createdWith.providerId === CUSTOM_VOICE_DESIGN_PROVIDER_ID) {
+    return availability.voiceDesignModelInstalled ?? null;
+  }
+  const provider = availability.providers.find(
+    (candidate) => candidate.id === createdWith.providerId,
+  );
   const model = provider?.models.find((candidate) => candidate.id === createdWith.modelId);
   return model?.installed === true;
 }

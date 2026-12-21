@@ -104,16 +104,17 @@ export const CustomVoiceSchema = CustomVoiceWireSchema.transform((voice) => ({
 }));
 export type CustomVoice = z.infer<typeof CustomVoiceSchema>;
 
-export const CreateCustomVoiceRequestSchema = z.object({
-  name: z.string().trim().min(1),
-  language: z.string().trim().min(1),
-  source: CustomVoiceSourceSchema,
-  description: OptionalNormalizedTextSchema,
-  refText: OptionalNormalizedTextSchema,
-  orbPalette: OrbPaletteSchema.optional(),
-  wavBytes: WavBytesSchema,
-  createdWith: CustomVoiceProvenanceSchema.nullable().optional(),
-});
+export const CreateCustomVoiceRequestSchema = z
+  .object({
+    name: z.string().trim().min(1),
+    language: z.string().trim().min(1),
+    source: CustomVoiceSourceSchema,
+    description: OptionalNormalizedTextSchema,
+    refText: OptionalNormalizedTextSchema,
+    orbPalette: OrbPaletteSchema.optional(),
+    wavBytes: WavBytesSchema,
+  })
+  .strict();
 export type CreateCustomVoiceRequest = z.infer<typeof CreateCustomVoiceRequestSchema>;
 
 export const UpdateCustomVoiceRequestSchema = z.object({

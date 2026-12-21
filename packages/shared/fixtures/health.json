@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "pid": 12345,
   "mock_mode": true,
+  "voice_design_model_installed": false,
   "active_stt": {
     "provider_id": "mock-stt",
     "model_id": "mock-stt-base",

@@ -468,6 +468,13 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     bridge?.createCustomVoice && takeDurationValid && voiceName.trim() && !saving,
   );
   const activeVoice = voices.find((voice) => isVoiceActive(voice)) ?? null;
+  const modelAvailability =
+    desktopState?.workerConnected === true
+      ? {
+          providers: desktopState.providers.tts,
+          voiceDesignModelInstalled: desktopState.workerHealth?.voice_design_model_installed,
+        }
+      : null;
 
   return (
     <section
@@ -485,7 +492,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoicesSection
         voices={voices}
-        providers={desktopState?.providers.tts ?? []}
+        modelAvailability={modelAvailability}
         open={savedOpen}
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
@@ -554,7 +561,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoiceModal
         voice={selectedVoice}
-        providers={desktopState?.providers.tts ?? []}
+        modelAvailability={modelAvailability}
         open={selectedVoice !== null}
         isActive={selectedVoice ? isVoiceActive(selectedVoice) : false}
         onClose={() => setSelectedVoice(null)}

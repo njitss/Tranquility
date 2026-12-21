@@ -6,13 +6,17 @@ import {
   Icon,
   VoiceOrb,
 } from "@tranquility/design-system";
-import type { CustomVoice, ProviderDescriptor } from "@tranquility/shared";
+import type { CustomVoice } from "@tranquility/shared";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
-import { formatCustomVoiceProvenance, isCustomVoiceModelInstalled } from "./provenance.js";
+import {
+  type CustomVoiceModelAvailability,
+  formatCustomVoiceProvenance,
+  isCustomVoiceModelInstalled,
+} from "./provenance.js";
 
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
-  providers: readonly ProviderDescriptor[];
+  modelAvailability: CustomVoiceModelAvailability | null;
   open: boolean;
   onToggle: () => void;
   isVoiceActive: (voice: CustomVoice) => boolean;
@@ -21,7 +25,7 @@ export interface SavedVoicesSectionProps {
 
 export function SavedVoicesSection({
   voices,
-  providers,
+  modelAvailability,
   open,
   onToggle,
   isVoiceActive,
@@ -65,7 +69,7 @@ export function SavedVoicesSection({
                 <SavedVoiceCard
                   key={voice.id}
                   voice={voice}
-                  providers={providers}
+                  modelAvailability={modelAvailability}
                   active={active}
                   onSelect={() => onSelectVoice(voice)}
                 />
@@ -80,13 +84,18 @@ export function SavedVoicesSection({
 
 export interface SavedVoiceCardProps {
   voice: CustomVoice;
-  providers: readonly ProviderDescriptor[];
+  modelAvailability: CustomVoiceModelAvailability | null;
   active: boolean;
   onSelect: () => void;
 }
 
-export function SavedVoiceCard({ voice, providers, active, onSelect }: SavedVoiceCardProps) {
-  const modelMissing = !isCustomVoiceModelInstalled(voice.createdWith, providers);
+export function SavedVoiceCard({
+  voice,
+  modelAvailability,
+  active,
+  onSelect,
+}: SavedVoiceCardProps) {
+  const modelMissing = isCustomVoiceModelInstalled(voice.createdWith, modelAvailability) === false;
   return (
     <Button
       size="unstyled"

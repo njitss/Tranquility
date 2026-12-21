@@ -21,7 +21,6 @@ import {
   type CustomVoice,
   ORB_PALETTES,
   type OrbPalette,
-  type ProviderDescriptor,
   type UpdateCustomVoiceRequest,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -32,11 +31,15 @@ import {
   formatDurationClock,
   getLanguageLabel,
 } from "./VoiceUiHelpers.js";
-import { formatCustomVoiceProvenance, isCustomVoiceModelInstalled } from "./provenance.js";
+import {
+  type CustomVoiceModelAvailability,
+  formatCustomVoiceProvenance,
+  isCustomVoiceModelInstalled,
+} from "./provenance.js";
 
 export interface SavedVoiceModalProps {
   voice: CustomVoice | null;
-  providers: readonly ProviderDescriptor[];
+  modelAvailability: CustomVoiceModelAvailability | null;
   open: boolean;
   isActive: boolean;
   onClose: () => void;
@@ -51,7 +54,7 @@ export interface SavedVoiceModalProps {
  */
 export function SavedVoiceModal({
   voice,
-  providers,
+  modelAvailability,
   open,
   isActive,
   onClose,
@@ -218,7 +221,7 @@ export function SavedVoiceModal({
   const snippet = voice.description ?? (voice.refText ? `“${voice.refText}”` : null);
   const sourceLabel = voice.source === "designed" ? "Designed" : "Cloned";
   const durationLabel = formatDurationClock(voice.durationSec);
-  const modelMissing = !isCustomVoiceModelInstalled(voice.createdWith, providers);
+  const modelMissing = isCustomVoiceModelInstalled(voice.createdWith, modelAvailability) === false;
 
   return (
     <Modal

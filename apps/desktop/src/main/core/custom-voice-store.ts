@@ -18,6 +18,8 @@ import {
   CreateCustomVoiceRequestSchema,
   type CustomVoice,
   CustomVoiceIdSchema,
+  type CustomVoiceProvenance,
+  CustomVoiceProvenanceSchema,
   CustomVoiceSchema,
   type UpdateCustomVoiceRequest,
   UpdateCustomVoiceRequestSchema,
@@ -38,6 +40,10 @@ const MAX_FRAMES = CUSTOM_VOICE_SAMPLE_RATE * MAX_CUSTOM_VOICE_DURATION_SEC;
 
 export interface CustomVoiceStoreOptions {
   voicesDir: string;
+}
+
+export interface CustomVoiceStoreCreateOptions {
+  createdWith?: CustomVoiceProvenance | null;
 }
 
 function readFourCC(bytes: Uint8Array, offset: number): string {
@@ -255,8 +261,15 @@ export class CustomVoiceStore {
     return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   }
 
-  create(rawInput: CreateCustomVoiceRequest): CustomVoice {
+  create(
+    rawInput: CreateCustomVoiceRequest,
+    options: CustomVoiceStoreCreateOptions = {},
+  ): CustomVoice {
     const input = CreateCustomVoiceRequestSchema.parse(rawInput);
+    const createdWith =
+      input.source === "designed"
+        ? VOICE_DESIGN_PROVENANCE
+        : CustomVoiceProvenanceSchema.nullable().parse(options.createdWith ?? null);
     const { durationSec } = validateCustomVoiceWav(input.wavBytes);
 
     mkdirSync(this.voicesDir, { recursive: true });
@@ -277,8 +290,7 @@ export class CustomVoiceStore {
       durationSec,
       createdAt: now,
       updatedAt: now,
-      createdWith:
-        input.source === "designed" ? VOICE_DESIGN_PROVENANCE : (input.createdWith ?? null),
+      createdWith,
       playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
     });
 
