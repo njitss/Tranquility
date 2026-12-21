@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME,
+  CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION,
+  CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME,
   CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
   CUSTOM_VOICE_BASE_PROVIDER_ID,
   CUSTOM_VOICE_DESIGN_MODEL_ID,
   CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
   CUSTOM_VOICE_PLAYBACK_ENGINE,
   CreateCustomVoiceRequestSchema,
+  CustomVoiceArchiveMetadataSchema,
+  CustomVoiceExportResultSchema,
   CustomVoiceSchema,
   IPC_CHANNELS,
   ORB_PALETTES,
@@ -193,6 +199,72 @@ describe("@tranquility/shared custom voices contracts", () => {
     }
   });
 
+  it("validates portable Custom Voice archive metadata and export results", () => {
+    expect(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION).toBe(1);
+    expect(CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME).toBe("voice.json");
+    expect(CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME).toBe("reference.wav");
+    expect(CUSTOM_VOICE_EXPORT_FAILED_MESSAGE).toBe(
+      "Couldn't export this Custom Voice. Try again.",
+    );
+
+    const metadata = {
+      formatVersion: 1,
+      id: "voice-archive",
+      name: "Archive Voice",
+      language: "en",
+      source: "designed",
+      description: "Warm studio voice",
+      refText: "Good evening.",
+      orbPalette: "sage",
+      orbSeed: 4.25,
+      durationSec: 5.5,
+      createdAt: "2026-12-17T12:00:00.000Z",
+      updatedAt: "2026-12-18T09:30:00.000Z",
+      createdWith: {
+        providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
+      },
+      playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
+    };
+    expect(CustomVoiceArchiveMetadataSchema.parse(metadata)).toEqual(metadata);
+
+    const clonedWithoutOptionalText = CustomVoiceArchiveMetadataSchema.parse({
+      ...metadata,
+      source: "cloned",
+      description: "   ",
+      refText: undefined,
+      createdWith: null,
+    });
+    expect(clonedWithoutOptionalText.description).toBeUndefined();
+    expect(clonedWithoutOptionalText.refText).toBeUndefined();
+    expect(clonedWithoutOptionalText.createdWith).toBeNull();
+
+    for (const invalid of [
+      { formatVersion: 2 },
+      { formatVersion: 1, playbackEngine: "qwen3-tts" },
+      { formatVersion: 1, createdWith: undefined },
+      { formatVersion: 1, createdWith: { providerId: "provider" } },
+      { formatVersion: 1, id: "../escape" },
+      { formatVersion: 1, extra: true },
+    ]) {
+      expect(() => CustomVoiceArchiveMetadataSchema.parse({ ...metadata, ...invalid })).toThrow();
+    }
+
+    expect(CustomVoiceExportResultSchema.parse({ status: "exported" })).toEqual({
+      status: "exported",
+    });
+    expect(CustomVoiceExportResultSchema.parse({ status: "cancelled" })).toEqual({
+      status: "cancelled",
+    });
+    expect(
+      CustomVoiceExportResultSchema.parse({
+        status: "error",
+        message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+      }),
+    ).toEqual({ status: "error", message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE });
+    expect(() => CustomVoiceExportResultSchema.parse({ status: "error", message: "" })).toThrow();
+  });
+
   it("exposes Custom Voice and mic permission channels in Zod-free ipc-channels", () => {
     expect(DirectIpcChannels).toEqual(IPC_CHANNELS);
     expect(DirectIpcChannels.VOICES_LIST).toBe("tranquility:voices:list");
@@ -200,6 +272,7 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(DirectIpcChannels.VOICES_UPDATE).toBe("tranquility:voices:update");
     expect(DirectIpcChannels.VOICES_DELETE).toBe("tranquility:voices:delete");
     expect(DirectIpcChannels.VOICES_GET_AUDIO).toBe("tranquility:voices:get-audio");
+    expect(DirectIpcChannels.VOICES_EXPORT).toBe("tranquility:voices:export");
     expect(DirectIpcChannels.VOICE_DESIGN_PREVIEW).toBe("tranquility:voice-design:preview");
     expect(DirectIpcChannels.PERMISSIONS_REQUEST_MIC).toBe("tranquility:permissions:request-mic");
     expect(DirectIpcChannels.PERMISSIONS_REQUEST_ACCESSIBILITY).toBe(

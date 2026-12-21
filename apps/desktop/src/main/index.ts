@@ -68,11 +68,13 @@ import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
 import { UpdateService } from "./core/update-service.js";
+import { createCustomVoiceExportSource, exportCustomVoiceArchive } from "./core/voice-transfer.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import {
   type LibraryBackupIpcPort,
   type StorageSyncIpcPort,
+  type VoiceTransferIpcPort,
   registerIpcHandlers,
 } from "./ipc-handlers.js";
 import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
@@ -595,28 +597,36 @@ async function bootstrapApplication(): Promise<void> {
     },
     sync: syncEngine,
   });
+  const pickSavePath = async (options: {
+    readonly title: string;
+    readonly defaultPath: string;
+    readonly filters: readonly {
+      readonly name: string;
+      readonly extensions: readonly string[];
+    }[];
+  }): Promise<string | null> => {
+    const parent = settingsWindow?.getWindow() ?? undefined;
+    const saveOptions = {
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: options.filters.map((filter) => ({
+        name: filter.name,
+        extensions: [...filter.extensions],
+      })),
+    };
+    const result = parent
+      ? await dialog.showSaveDialog(parent, saveOptions)
+      : await dialog.showSaveDialog(saveOptions);
+    if (result.canceled || !result.filePath) {
+      return null;
+    }
+    return result.filePath;
+  };
   const libraryBackupPort: LibraryBackupIpcPort = {
     exportLibraryBackup: () =>
       exportLibraryBackup({
         source: libraryRepository,
-        pickSavePath: async (options) => {
-          const parent = settingsWindow?.getWindow() ?? undefined;
-          const saveOptions = {
-            title: options.title,
-            defaultPath: options.defaultPath,
-            filters: options.filters.map((filter) => ({
-              name: filter.name,
-              extensions: [...filter.extensions],
-            })),
-          };
-          const result = parent
-            ? await dialog.showSaveDialog(parent, saveOptions)
-            : await dialog.showSaveDialog(saveOptions);
-          if (result.canceled || !result.filePath) {
-            return null;
-          }
-          return result.filePath;
-        },
+        pickSavePath,
         documentsDir: app.getPath("documents"),
         appVersion: app.getVersion(),
         withSyncHold: (task) => syncEngine.withExportHold(task),
@@ -626,6 +636,19 @@ async function bootstrapApplication(): Promise<void> {
       libraryBackupRestoreService.confirmLibraryRestore(restoreToken),
     cancelLibraryRestore: (restoreToken) =>
       libraryBackupRestoreService.cancelLibraryRestore(restoreToken),
+  };
+  const voiceExportSource = createCustomVoiceExportSource({
+    repository: libraryRepository,
+    blobStore,
+  });
+  const voiceTransferPort: VoiceTransferIpcPort = {
+    exportCustomVoice: (voiceId) =>
+      exportCustomVoiceArchive({
+        voiceId,
+        source: voiceExportSource,
+        documentsDir: app.getPath("documents"),
+        pickSavePath,
+      }),
   };
   const unregisterIpc = registerIpcHandlers(
     appController,
@@ -658,6 +681,7 @@ async function bootstrapApplication(): Promise<void> {
       updateService,
       sync: storageSyncPort,
       libraryBackup: libraryBackupPort,
+      voiceTransfer: voiceTransferPort,
       onLibraryMutated: () => {
         if (!lifecycleController.isQuitting()) {
           syncEngine.notifyLibraryChanged();

@@ -52,6 +52,7 @@ import type { UpdateStateSnapshot } from "./updates.js";
 import type {
   CreateCustomVoiceRequest,
   CustomVoice,
+  CustomVoiceExportResult,
   UpdateCustomVoiceRequest,
   VoiceDesignPreviewRequest,
   VoiceDesignPreviewResponse,
@@ -203,6 +204,7 @@ export interface TranquilityBridge {
   createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
   updateCustomVoice?(request: UpdateCustomVoiceRequest): Promise<CustomVoice>;
   deleteCustomVoice?(voiceId: string): Promise<boolean>;
+  exportCustomVoice?(voiceId: string): Promise<CustomVoiceExportResult>;
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;

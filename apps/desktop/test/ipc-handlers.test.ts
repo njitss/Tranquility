@@ -1,4 +1,4 @@
-import { IPC_CHANNELS } from "@tranquility/shared";
+import { CUSTOM_VOICE_EXPORT_FAILED_MESSAGE, IPC_CHANNELS } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -38,7 +38,7 @@ vi.mock("electron", () => ({
 }));
 
 import type { AppController } from "../src/main/core/app-controller.js";
-import { registerIpcHandlers } from "../src/main/ipc-handlers.js";
+import { type VoiceTransferIpcPort, registerIpcHandlers } from "../src/main/ipc-handlers.js";
 
 function createFakeController() {
   const settingsListeners = new Set<(settings: unknown) => void>();
@@ -1131,12 +1131,18 @@ describe("registerIpcHandlers", () => {
   it("validates and delegates Custom Voice CRUD, VoiceDesign preview, audio fetch, and mic permission IPC", async () => {
     const { controller } = createFakeController();
     const onLibraryMutated = vi.fn();
-    registerIpcHandlers(
+    const exportCustomVoice = vi.fn(async (voiceId: string) =>
+      voiceId === "voice-1"
+        ? ({ status: "exported" } as const)
+        : ({ status: "error", message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE } as const),
+    );
+    const voiceTransfer: VoiceTransferIpcPort = { exportCustomVoice };
+    const unregister = registerIpcHandlers(
       controller as unknown as AppController,
       vi.fn(async () => true),
       undefined,
       undefined,
-      { onLibraryMutated },
+      { onLibraryMutated, voiceTransfer },
     );
 
     expect(() => invoke(IPC_CHANNELS.VOICES_CREATE, { name: "" })).toThrow();
@@ -1205,6 +1211,17 @@ describe("registerIpcHandlers", () => {
     );
     expect(controller.getCustomVoiceAudio).toHaveBeenCalledWith("voice-1");
 
+    expect(() => invoke(IPC_CHANNELS.VOICES_EXPORT, "../bad")).toThrow();
+    expect(exportCustomVoice).not.toHaveBeenCalled();
+    await expect(invoke(IPC_CHANNELS.VOICES_EXPORT, "voice-1")).resolves.toEqual({
+      status: "exported",
+    });
+    expect(exportCustomVoice).toHaveBeenCalledWith("voice-1");
+    await expect(invoke(IPC_CHANNELS.VOICES_EXPORT, "missing-voice")).resolves.toEqual({
+      status: "error",
+      message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+    });
+
     await invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, {
       text: "Preview line.",
       instruct: "Warm voice",
@@ -1243,6 +1260,15 @@ describe("registerIpcHandlers", () => {
       `Missing handler for ${IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE}`,
     );
     expect(controller.downloadDictationLanguage).not.toHaveBeenCalled();
+
+    unregister();
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+    await expect(invoke(IPC_CHANNELS.VOICES_EXPORT, "voice-1")).rejects.toThrow(
+      "Voice transfer service is unavailable.",
+    );
   });
 
   it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {

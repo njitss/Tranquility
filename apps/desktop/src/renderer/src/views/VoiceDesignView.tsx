@@ -4,6 +4,7 @@ import {
   CUSTOM_VOICE_BASE_PROVIDER_ID,
   CUSTOM_VOICE_DESIGN_MODEL_ID,
   CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
   type CustomVoice,
   type DesktopAppState,
   type ModelDownloadProgressEvent,
@@ -23,7 +24,7 @@ import {
 import { CloneFromAudioCard } from "./voice-design/CloneFromAudioCard.js";
 import { PreviewSaveCard } from "./voice-design/PreviewSaveCard.js";
 import { SavedVoiceModal } from "./voice-design/SavedVoiceModal.js";
-import { SavedVoicesSection } from "./voice-design/SavedVoicesSection.js";
+import { SavedVoicesSection, type VoiceExportFeedback } from "./voice-design/SavedVoicesSection.js";
 import { VoicePromptCard } from "./voice-design/VoicePromptCard.js";
 import type { ActiveVoiceTake } from "./voice-design/types.js";
 
@@ -45,6 +46,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const [voices, setVoices] = useState<CustomVoice[]>([]);
   const [desktopState, setDesktopState] = useState<DesktopAppState | null>(null);
   const [savedOpen, setSavedOpen] = useState(true);
+  const [voiceExportFeedback, setVoiceExportFeedback] = useState<VoiceExportFeedback | null>(null);
   const [cloneOpen, setCloneOpen] = useState(true);
   const [designOpen, setDesignOpen] = useState(true);
   const [previewSaveOpen, setPreviewSaveOpen] = useState(true);
@@ -466,6 +468,34 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     }
   };
 
+  const handleExportVoice = async (voice: CustomVoice) => {
+    if (!bridge?.exportCustomVoice) {
+      setVoiceExportFeedback({ tone: "error", message: "Export is unavailable." });
+      return;
+    }
+    setVoiceExportFeedback(null);
+    try {
+      const result = await bridge.exportCustomVoice(voice.id);
+      if (!mountedRef.current) {
+        return;
+      }
+      if (result.status === "exported") {
+        setVoiceExportFeedback({ tone: "status", message: `“${voice.name}” was exported.` });
+      } else if (result.status === "cancelled") {
+        setVoiceExportFeedback({ tone: "status", message: "Export cancelled." });
+      } else {
+        setVoiceExportFeedback({ tone: "error", message: result.message });
+      }
+    } catch {
+      if (mountedRef.current) {
+        setVoiceExportFeedback({
+          tone: "error",
+          message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+        });
+      }
+    }
+  };
+
   const downloadPercent = Math.min(100, Math.max(0, Math.round(voiceDesignDownload?.percent ?? 0)));
   const showDownloadBar =
     voiceDesignDownload?.state === "downloading" || voiceDesignDownload?.state === "loading";
@@ -506,6 +536,8 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
         onSelectVoice={setSelectedVoice}
+        onExportVoice={(voice) => void handleExportVoice(voice)}
+        exportFeedback={voiceExportFeedback}
       />
 
       <CloneFromAudioCard
