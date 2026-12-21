@@ -709,15 +709,15 @@ export const GoogleDriveConnectResultSchema = z.discriminatedUnion("status", [
 ]);
 export type GoogleDriveConnectResult = z.infer<typeof GoogleDriveConnectResultSchema>;
 
-export const RemoteBookSchema = z
+export const CloudSummarySchema = z
   .object({
-    title: z.string().min(1),
-    author: z.string().min(1),
+    books: z.number().int().nonnegative(),
+    voices: z.number().int().nonnegative(),
   })
   .strict();
-export type RemoteBook = z.infer<typeof RemoteBookSchema>;
+export type CloudSummary = z.infer<typeof CloudSummarySchema>;
 
-export const RemoteBooksErrorReasonSchema = z.enum([
+export const CloudSummaryErrorReasonSchema = z.enum([
   "disconnected",
   "cancelled",
   "auth",
@@ -727,20 +727,20 @@ export const RemoteBooksErrorReasonSchema = z.enum([
   "corrupt",
   "error",
 ]);
-export type RemoteBooksErrorReason = z.infer<typeof RemoteBooksErrorReasonSchema>;
+export type CloudSummaryErrorReason = z.infer<typeof CloudSummaryErrorReasonSchema>;
 
-export const RemoteBooksResultSchema = z.discriminatedUnion("status", [
+export const CloudSummaryResultSchema = z.discriminatedUnion("status", [
   z
     .object({
-      status: z.literal("listed"),
-      books: z.array(RemoteBookSchema),
+      status: z.literal("ready"),
+      summary: CloudSummarySchema,
     })
     .strict(),
   z
     .object({
       status: z.literal("error"),
-      reason: RemoteBooksErrorReasonSchema,
+      reason: CloudSummaryErrorReasonSchema,
     })
     .strict(),
 ]);
-export type RemoteBooksResult = z.infer<typeof RemoteBooksResultSchema>;
+export type CloudSummaryResult = z.infer<typeof CloudSummaryResultSchema>;

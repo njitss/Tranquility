@@ -38,15 +38,16 @@ import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
 import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
+import { CloudSummaryService } from "./core/cloud-summary-service.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
 import { GoogleDriveApiClient } from "./core/google-drive-api.js";
+import { GoogleDriveCloudSummaryReader } from "./core/google-drive-cloud-summary.js";
 import {
   GoogleDriveOAuthClient,
   resolveGoogleDriveOAuthConfig,
 } from "./core/google-drive-oauth.js";
-import { GoogleDriveRemoteBooksLister } from "./core/google-drive-remote-books.js";
 import {
   GoogleDriveConnectionService,
   createGoogleDriveSyncTransportFactory,
@@ -63,7 +64,6 @@ import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
 import { createProviderSyncTransportFactory } from "./core/provider-sync-transport.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
-import { RemoteBooksListingService } from "./core/remote-books-listing.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
@@ -517,22 +517,22 @@ async function bootstrapApplication(): Promise<void> {
     const storage = settingsStore.get().storage;
     return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
   };
-  const googleDriveRemoteBooks = new GoogleDriveRemoteBooksLister({
+  const googleDriveCloudSummary = new GoogleDriveCloudSummaryReader({
     client: new GoogleDriveApiClient({
       getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
     }),
     isConnected: isGoogleDriveConnectedInSettings,
   });
-  const remoteBooksListing = new RemoteBooksListingService({
+  const cloudSummaryService = new CloudSummaryService({
     isGoogleDriveConnected: isGoogleDriveConnectedInSettings,
-    googleDriveLister: googleDriveRemoteBooks,
+    googleDriveReader: googleDriveCloudSummary,
     getConnectedFolderPath: () => settingsStore.get().storage.syncFolderPath,
     isFolderConnected: (folderPath) => {
       const storage = settingsStore.get().storage;
       return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
     },
   });
-  cleanup.add("remote-books-listing", () => remoteBooksListing.dispose());
+  cleanup.add("cloud-summary-service", () => cloudSummaryService.dispose());
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
@@ -557,7 +557,7 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listRemoteBooks: () => remoteBooksListing.listBooks(),
+    getCloudSummary: () => cloudSummaryService.getSummary(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();

@@ -18,14 +18,14 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type {
+  CloudSummaryErrorReason,
+  CloudSummaryResult,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
   LibraryBackupExportResult,
   LibraryBackupPreview,
   LibraryBackupRestoreConfirmResult,
   LibraryBackupRestorePrepareResult,
-  RemoteBooksErrorReason,
-  RemoteBooksResult,
   SyncConnectErrorReason,
   SyncConnectResult,
   SyncFolderCandidate,
@@ -35,9 +35,9 @@ import type {
 import { isICloudDriveFolderPath } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
+import type { CloudSummaryState } from "./CloudSummaryPanel.js";
 import { ConnectedSyncPanel } from "./ConnectedSyncPanel.js";
 import { LibraryBackupCard } from "./LibraryBackupCard.js";
-import type { RemoteBooksState } from "./RemoteBooksPanel.js";
 import { RestoreBackupDialog } from "./RestoreBackupDialog.js";
 import { SyncProviderOptionCard } from "./SyncProviderOptionCard.js";
 import {
@@ -45,21 +45,21 @@ import {
   BACKUP_EXPORT_FAILED_COPY,
   BACKUP_EXPORT_PENDING_COPY,
   BACKUP_SAVED_COPY,
-  FOLDER_REMOTE_BOOKS_EMPTY_COPY,
-  FOLDER_REMOTE_BOOKS_ERROR_COPY,
+  FOLDER_CLOUD_SUMMARY_EMPTY_COPY,
+  FOLDER_CLOUD_SUMMARY_ERROR_COPY,
   GOOGLE_DRIVE_CANCELLED_COPY,
+  GOOGLE_DRIVE_CLOUD_SUMMARY_EMPTY_COPY,
+  GOOGLE_DRIVE_CLOUD_SUMMARY_ERROR_COPY,
   GOOGLE_DRIVE_CONNECTING_COPY,
   GOOGLE_DRIVE_CONNECT_ERROR_COPY,
   GOOGLE_DRIVE_DENIED_COPY,
   GOOGLE_DRIVE_OPTION_DESCRIPTION,
-  GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
-  GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY,
   GOOGLE_DRIVE_SYNC_ERROR_COPY,
   GOOGLE_DRIVE_TIMEOUT_COPY,
   GOOGLE_DRIVE_WAITING_COPY,
+  ICLOUD_DRIVE_CLOUD_SUMMARY_EMPTY_COPY,
+  ICLOUD_DRIVE_CLOUD_SUMMARY_ERROR_COPY,
   ICLOUD_DRIVE_OPTION_DESCRIPTION,
-  ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
-  ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
   ICLOUD_DRIVE_SYNC_ERROR_COPY,
   ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY,
   LIBRARY_RESTORED_COPY,
@@ -101,7 +101,7 @@ export interface StorageSectionProps {
   onPrepareRestore: () => Promise<LibraryBackupRestorePrepareResult>;
   onConfirmRestore: (restoreToken: string) => Promise<LibraryBackupRestoreConfirmResult>;
   onCancelRestore: (restoreToken: string) => Promise<void>;
-  onListRemoteBooks?: () => Promise<RemoteBooksResult>;
+  onGetCloudSummary?: () => Promise<CloudSummaryResult>;
   onOpenICloudSettings?: () => Promise<void> | void;
   onDetectSyncFolders?: () => Promise<SyncFolderCandidate[]>;
   searchQuery?: string;
@@ -114,23 +114,23 @@ interface StatusPresentation {
   busy: boolean;
 }
 
-type RemoteBooksProvider = "google-drive" | "icloud-drive" | "another-folder";
+type CloudSummaryProvider = "google-drive" | "icloud-drive" | "another-folder";
 
-const REMOTE_BOOKS_COPY: Record<
-  RemoteBooksProvider,
-  { emptyCopy: string; errorCopy: Record<RemoteBooksErrorReason, string> }
+const CLOUD_SUMMARY_COPY: Record<
+  CloudSummaryProvider,
+  { emptyCopy: string; errorCopy: Record<CloudSummaryErrorReason, string> }
 > = {
   "google-drive": {
-    emptyCopy: GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
-    errorCopy: GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+    emptyCopy: GOOGLE_DRIVE_CLOUD_SUMMARY_EMPTY_COPY,
+    errorCopy: GOOGLE_DRIVE_CLOUD_SUMMARY_ERROR_COPY,
   },
   "icloud-drive": {
-    emptyCopy: ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
-    errorCopy: ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+    emptyCopy: ICLOUD_DRIVE_CLOUD_SUMMARY_EMPTY_COPY,
+    errorCopy: ICLOUD_DRIVE_CLOUD_SUMMARY_ERROR_COPY,
   },
   "another-folder": {
-    emptyCopy: FOLDER_REMOTE_BOOKS_EMPTY_COPY,
-    errorCopy: FOLDER_REMOTE_BOOKS_ERROR_COPY,
+    emptyCopy: FOLDER_CLOUD_SUMMARY_EMPTY_COPY,
+    errorCopy: FOLDER_CLOUD_SUMMARY_ERROR_COPY,
   },
 };
 
@@ -197,7 +197,7 @@ export function StorageSection({
   onPrepareRestore,
   onConfirmRestore,
   onCancelRestore,
-  onListRemoteBooks,
+  onGetCloudSummary,
   onOpenICloudSettings,
   onDetectSyncFolders,
   searchQuery = "",
@@ -219,9 +219,10 @@ export function StorageSection({
   const [disconnectError, setDisconnectError] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(false);
   const [libraryBackupOpen, setLibraryBackupOpen] = useState(false);
-  const [remoteBooksOpen, setRemoteBooksOpen] = useState(false);
-  const [remoteBooksState, setRemoteBooksState] = useState<RemoteBooksState>({ status: "idle" });
-  const remoteBooksRequestSeq = useRef(0);
+  const [cloudSummaryState, setCloudSummaryState] = useState<CloudSummaryState>({
+    status: "idle",
+  });
+  const cloudSummaryRequestSeq = useRef(0);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [preparingRestore, setPreparingRestore] = useState(false);
   const [confirmingRestore, setConfirmingRestore] = useState(false);
@@ -236,7 +237,6 @@ export function StorageSection({
   const disconnectConfirmId = useId();
   const syncBackupPanelId = useId();
   const libraryBackupPanelId = useId();
-  const remoteBooksPanelId = useId();
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const disconnectCancelWrapRef = useRef<HTMLSpanElement | null>(null);
 
@@ -263,19 +263,19 @@ export function StorageSection({
   const iCloudConnecting =
     effectiveConnecting &&
     (connectingPath === iCloudCandidate?.path || isICloudDriveFolderPath(connectingPath));
-  const remoteBooksProvider: RemoteBooksProvider | null = !isConnected
+  const cloudSummaryProvider: CloudSummaryProvider | null = !isConnected
     ? null
     : googleDriveConnected
       ? "google-drive"
       : connectedFolderUsesICloud
         ? "icloud-drive"
         : "another-folder";
-  const remoteBooksConnectionKey = !isConnected
+  const cloudSummaryConnectionKey = !isConnected
     ? null
     : googleDriveConnected
       ? "google-drive"
       : `local-folder:${syncState.connectedFolderPath ?? ""}`;
-  const remoteBooksCopy = REMOTE_BOOKS_COPY[remoteBooksProvider ?? "another-folder"];
+  const cloudSummaryCopy = CLOUD_SUMMARY_COPY[cloudSummaryProvider ?? "another-folder"];
   const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
   const statusBadgeIcon = status.busy
     ? LoaderCircle
@@ -303,48 +303,41 @@ export function StorageSection({
     }
   }, [isConnected]);
 
-  useEffect(() => {
-    remoteBooksRequestSeq.current += 1;
-    setRemoteBooksOpen(false);
-    setRemoteBooksState({ status: "idle" });
-  }, [remoteBooksConnectionKey]);
-
-  useEffect(
-    () => () => {
-      remoteBooksRequestSeq.current += 1;
-    },
-    [],
-  );
-
-  const loadRemoteBooks = async () => {
-    const requestId = remoteBooksRequestSeq.current + 1;
-    remoteBooksRequestSeq.current = requestId;
-    setRemoteBooksState({ status: "loading" });
-    let result: RemoteBooksResult;
+  const loadCloudSummary = useCallback(async () => {
+    const requestId = cloudSummaryRequestSeq.current + 1;
+    cloudSummaryRequestSeq.current = requestId;
+    setCloudSummaryState({ status: "loading" });
+    let result: CloudSummaryResult;
     try {
-      result = onListRemoteBooks ? await onListRemoteBooks() : { status: "error", reason: "error" };
+      result = onGetCloudSummary ? await onGetCloudSummary() : { status: "error", reason: "error" };
     } catch {
       result = { status: "error", reason: "error" };
     }
-    if (requestId !== remoteBooksRequestSeq.current) {
+    if (requestId !== cloudSummaryRequestSeq.current) {
       return;
     }
-    if (result.status === "listed") {
-      setRemoteBooksState({ status: "listed", books: result.books });
+    if (result.status === "ready") {
+      setCloudSummaryState({ status: "ready", summary: result.summary });
     } else {
-      setRemoteBooksState({ status: "error", reason: result.reason });
+      setCloudSummaryState({ status: "error", reason: result.reason });
     }
-  };
+  }, [onGetCloudSummary]);
 
-  const handleToggleRemoteBooks = () => {
-    if (remoteBooksOpen) {
-      remoteBooksRequestSeq.current += 1;
-      setRemoteBooksOpen(false);
+  useEffect(() => {
+    if (cloudSummaryConnectionKey === null) {
+      cloudSummaryRequestSeq.current += 1;
+      setCloudSummaryState({ status: "idle" });
       return;
     }
-    setRemoteBooksOpen(true);
-    void loadRemoteBooks();
-  };
+    void loadCloudSummary();
+  }, [cloudSummaryConnectionKey, syncState.lastSyncedAt, loadCloudSummary]);
+
+  useEffect(
+    () => () => {
+      cloudSummaryRequestSeq.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!confirmingDisconnect) {
@@ -712,6 +705,7 @@ export function StorageSection({
                 <>
                   {!googleDriveBusy ? (
                     <output
+                      aria-label="Sync status"
                       aria-live="polite"
                       aria-busy={status.busy ? true : undefined}
                       className="font-ui text-label-md text-on-surface"
@@ -887,14 +881,10 @@ export function StorageSection({
                   onOpenDisconnectConfirm={openDisconnectConfirm}
                   onCancelDisconnectConfirm={cancelDisconnectConfirm}
                   onConfirmDisconnect={() => void handleConfirmDisconnect()}
-                  showRemoteBooks={remoteBooksProvider !== null}
-                  remoteBooksOpen={remoteBooksOpen}
-                  remoteBooksPanelId={remoteBooksPanelId}
-                  remoteBooksState={remoteBooksState}
-                  remoteBooksEmptyCopy={remoteBooksCopy.emptyCopy}
-                  remoteBooksErrorCopy={remoteBooksCopy.errorCopy}
-                  onToggleRemoteBooks={handleToggleRemoteBooks}
-                  onRetryRemoteBooks={() => void loadRemoteBooks()}
+                  cloudSummaryState={cloudSummaryState}
+                  cloudSummaryEmptyCopy={cloudSummaryCopy.emptyCopy}
+                  cloudSummaryErrorCopy={cloudSummaryCopy.errorCopy}
+                  onRetryCloudSummary={() => void loadCloudSummary()}
                   onOpenICloudSettings={handleOpenICloudSettings}
                 />
               )}

@@ -1,16 +1,16 @@
-import type { RemoteBooksResult } from "@tranquility/shared";
+import type { CloudSummaryResult } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
+import { CloudSummaryService } from "../src/main/core/cloud-summary-service.js";
 import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import type { DisposableProviderFileSystem } from "../src/main/core/provider-sync-transport.js";
-import { RemoteBooksListingService } from "../src/main/core/remote-books-listing.js";
 
-class ControlledRemoteBooksLister {
-  readonly signals: AbortSignal[] = [];
-  readonly resolvers: Array<(result: RemoteBooksResult) => void> = [];
+class ControlledCloudSummaryReader {
+  readonly signals: Array<AbortSignal | undefined> = [];
+  readonly resolvers: Array<(result: CloudSummaryResult) => void> = [];
 
-  listBooks(options: { signal?: AbortSignal } = {}): Promise<RemoteBooksResult> {
-    this.signals.push(options.signal as AbortSignal);
-    return new Promise<RemoteBooksResult>((resolve) => {
+  getSummary(options: { signal?: AbortSignal } = {}): Promise<CloudSummaryResult> {
+    this.signals.push(options.signal);
+    return new Promise<CloudSummaryResult>((resolve) => {
       this.resolvers.push(resolve);
     });
   }
@@ -76,38 +76,38 @@ async function flushAsyncWork(): Promise<void> {
   });
 }
 
-describe("RemoteBooksListingService", () => {
-  it("aborts the previous Google Drive listing and drops its stale result when a new listing starts", async () => {
-    const lister = new ControlledRemoteBooksLister();
-    const service = new RemoteBooksListingService({
+describe("CloudSummaryService", () => {
+  it("aborts the previous Google Drive summary and drops its stale result when a new summary starts", async () => {
+    const lister = new ControlledCloudSummaryReader();
+    const service = new CloudSummaryService({
       isGoogleDriveConnected: () => true,
-      googleDriveLister: lister,
+      googleDriveReader: lister,
       getConnectedFolderPath: () => null,
       isFolderConnected: () => false,
       createFolderFileSystem: () => createRootFolderFs(),
     });
     try {
-      const first = service.listBooks();
+      const first = service.getSummary();
       expect(lister.signals).toHaveLength(1);
       expect(lister.signals[0]?.aborted).toBe(false);
 
-      const second = service.listBooks();
+      const second = service.getSummary();
       expect(lister.signals).toHaveLength(2);
       expect(lister.signals[0]?.aborted).toBe(true);
       expect(lister.signals[1]?.aborted).toBe(false);
 
       lister.resolvers[1]?.({
-        status: "listed",
-        books: [{ title: "Middlemarch", author: "George Eliot" }],
+        status: "ready",
+        summary: { books: 2, voices: 1 },
       });
       await expect(second).resolves.toEqual({
-        status: "listed",
-        books: [{ title: "Middlemarch", author: "George Eliot" }],
+        status: "ready",
+        summary: { books: 2, voices: 1 },
       });
 
       lister.resolvers[0]?.({
-        status: "listed",
-        books: [{ title: "Stale Book", author: "Old Owner" }],
+        status: "ready",
+        summary: { books: 9, voices: 9 },
       });
       await expect(first).resolves.toEqual({ status: "error", reason: "cancelled" });
     } finally {
@@ -119,10 +119,10 @@ describe("RemoteBooksListingService", () => {
     const firstFs = new PendingFolderFs();
     const secondFs = createRootFolderFs();
     const filesystems = [firstFs, secondFs];
-    const lister = new ControlledRemoteBooksLister();
-    const service = new RemoteBooksListingService({
+    const lister = new ControlledCloudSummaryReader();
+    const service = new CloudSummaryService({
       isGoogleDriveConnected: () => false,
-      googleDriveLister: lister,
+      googleDriveReader: lister,
       getConnectedFolderPath: () => "/Volumes/Sync/Tranquility",
       isFolderConnected: () => true,
       createFolderFileSystem: () => {
@@ -134,16 +134,19 @@ describe("RemoteBooksListingService", () => {
       },
     });
     try {
-      const first = service.listBooks();
+      const first = service.getSummary();
       await flushAsyncWork();
       expect(firstFs.lstat).toHaveBeenCalledTimes(1);
       expect(firstFs.disposed).toBe(false);
 
-      const second = service.listBooks();
+      const second = service.getSummary();
       expect(firstFs.disposed).toBe(true);
       expect(firstFs.dispose).toHaveBeenCalledTimes(1);
 
-      await expect(second).resolves.toEqual({ status: "listed", books: [] });
+      await expect(second).resolves.toEqual({
+        status: "ready",
+        summary: { books: 0, voices: 0 },
+      });
       await expect(first).resolves.toEqual({ status: "error", reason: "cancelled" });
       expect(firstFs.dispose).toHaveBeenCalledTimes(1);
     } finally {
@@ -153,18 +156,36 @@ describe("RemoteBooksListingService", () => {
 
   it("returns a disconnected result without creating a worker when no folder is connected", async () => {
     const createFolderFileSystem = vi.fn(() => createRootFolderFs());
-    const service = new RemoteBooksListingService({
+    const service = new CloudSummaryService({
       isGoogleDriveConnected: () => false,
-      googleDriveLister: new ControlledRemoteBooksLister(),
+      googleDriveReader: new ControlledCloudSummaryReader(),
       getConnectedFolderPath: () => null,
       isFolderConnected: () => false,
       createFolderFileSystem,
     });
-    await expect(service.listBooks()).resolves.toEqual({
+    await expect(service.getSummary()).resolves.toEqual({
       status: "error",
       reason: "disconnected",
     });
     expect(createFolderFileSystem).not.toHaveBeenCalled();
+    service.dispose();
+  });
+
+  it("maps reader failures to a calm error result and keeps the active one superseding", async () => {
+    const service = new CloudSummaryService({
+      isGoogleDriveConnected: () => true,
+      googleDriveReader: {
+        getSummary: async () => {
+          throw new Error("provider failed");
+        },
+      },
+      getConnectedFolderPath: () => null,
+      isFolderConnected: () => false,
+    });
+    await expect(service.getSummary()).resolves.toEqual({
+      status: "error",
+      reason: "error",
+    });
     service.dispose();
   });
 });

@@ -6,6 +6,7 @@ import type {
   SyncSnapshotRecords,
 } from "@tranquility/shared";
 
+import { createSyncSnapshot } from "../../src/main/core/sync-snapshot.js";
 import type { SyncStoragePort } from "../../src/main/core/sync-storage-port.js";
 
 export const REAL_SHA = "a".repeat(64);
@@ -137,6 +138,33 @@ export const makeSnapshot = (
   },
   ...overrides,
 });
+
+export interface SerializedSnapshotFixtureOptions {
+  books?: SyncBookRecord[];
+  voices?: SyncCustomVoiceRecord[];
+  formatVersion?: number;
+}
+
+export function serializeSnapshotFixture(
+  writerDeviceId: string,
+  options: SerializedSnapshotFixtureOptions = {},
+): string {
+  const snapshot = createSyncSnapshot({
+    writerDeviceId,
+    appVersion: "0.1.0",
+    exportedAt: "2026-12-20T04:00:00.000Z",
+    records: {
+      ...emptyRecords(),
+      ...(options.books ? { books: options.books } : {}),
+      ...(options.voices ? { voices: options.voices } : {}),
+    },
+  });
+  return JSON.stringify(
+    options.formatVersion === undefined
+      ? snapshot
+      : { ...snapshot, formatVersion: options.formatVersion },
+  );
+}
 
 export const createFakeStorage = (overrides: Partial<SyncStoragePort> = {}) => {
   const writes: Array<{ records: SyncRecords; onCommitted?: () => void }> = [];
