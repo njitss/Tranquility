@@ -14,6 +14,11 @@ export const CUSTOM_VOICE_BASE_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7
 export const CUSTOM_VOICE_BASE_0_6B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit";
 export const CUSTOM_VOICE_PLAYBACK_ENGINE = "qwen3-tts-base";
 
+export const CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION = 1;
+export const CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME = "voice.json";
+export const CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME = "reference.wav";
+export const CUSTOM_VOICE_EXPORT_FAILED_MESSAGE = "Couldn't export this Custom Voice. Try again.";
+
 export const CustomVoiceProvenanceSchema = z
   .object({
     providerId: z.string().trim().min(1),
@@ -127,6 +132,33 @@ export const UpdateCustomVoiceRequestSchema = z.object({
   orbSeed: z.number().min(1.0).max(12.0).optional(),
 });
 export type UpdateCustomVoiceRequest = z.infer<typeof UpdateCustomVoiceRequestSchema>;
+
+export const CustomVoiceArchiveMetadataSchema = z
+  .object({
+    formatVersion: z.literal(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION),
+    id: CustomVoiceIdSchema,
+    name: z.string().trim().min(1),
+    language: z.string().trim().min(1),
+    source: CustomVoiceSourceSchema,
+    description: OptionalNormalizedTextSchema,
+    refText: OptionalNormalizedTextSchema,
+    orbPalette: OrbPaletteSchema,
+    orbSeed: z.number().min(1.0).max(12.0),
+    durationSec: z.number().positive(),
+    createdAt: z.string().min(1),
+    updatedAt: z.string().min(1),
+    createdWith: CustomVoiceProvenanceSchema.nullable(),
+    playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
+  })
+  .strict();
+export type CustomVoiceArchiveMetadata = z.infer<typeof CustomVoiceArchiveMetadataSchema>;
+
+export const CustomVoiceExportResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("exported") }).strict(),
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z.object({ status: z.literal("error"), message: z.string().min(1) }).strict(),
+]);
+export type CustomVoiceExportResult = z.infer<typeof CustomVoiceExportResultSchema>;
 
 export const VoiceDesignPreviewRequestSchema = z.object({
   text: z.string().trim().min(1, "Preview text cannot be empty"),
