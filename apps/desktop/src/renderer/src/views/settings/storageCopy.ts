@@ -1,7 +1,7 @@
 import type {
   GoogleDriveConnectErrorReason,
-  GoogleDriveRemoteFilesErrorReason,
   LibraryBackupPreview,
+  RemoteBooksErrorReason,
   SyncConnectErrorReason,
   SyncStateSnapshot,
 } from "@tranquility/shared";
@@ -35,23 +35,19 @@ export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
 export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
   "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
 
-export const GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION =
-  "Read-only list of Library snapshots and book files Tranquility saved in Google Drive’s hidden app data folder.";
-export const GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY = "Loading remote files…";
-export const GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY =
-  "No remote files yet. After Tranquility syncs, your Library snapshots and book files appear here from Google Drive’s hidden app data folder.";
-export const GOOGLE_DRIVE_REMOTE_FILES_ERROR_COPY: Record<
-  GoogleDriveRemoteFilesErrorReason,
-  string
-> = {
-  disconnected: "Google Drive isn’t connected. Connect Google Drive to view remote files.",
-  cancelled: "Loading remote files was cancelled. Try again.",
+export const REMOTE_BOOKS_LOADING_COPY = "Loading books stored in the cloud…";
+export const GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books appear here.";
+export const GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected:
+    "Google Drive isn’t connected. Connect Google Drive to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
   auth: "Google Drive sign-in is no longer valid. Disconnect and reconnect Google Drive, then try again.",
   permission:
     "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
   offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
   timeout: "Google Drive took too long to respond. Try again.",
-  error: "Couldn’t load remote files from Google Drive. Try again.",
+  error: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
 };
 
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
