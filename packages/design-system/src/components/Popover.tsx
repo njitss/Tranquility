@@ -5,8 +5,10 @@ export interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   anchorRef?: RefObject<HTMLElement | null>;
+  extraInsideRef?: RefObject<Element | null>;
   closeOnEscape?: boolean;
   closeOnOutsideClick?: boolean;
+  bare?: boolean;
   children: ReactNode;
 }
 
@@ -17,8 +19,10 @@ export function Popover({
   open,
   onOpenChange,
   anchorRef,
+  extraInsideRef,
   closeOnEscape = true,
   closeOnOutsideClick = true,
+  bare = false,
   role = "dialog",
   tabIndex = -1,
   className,
@@ -28,6 +32,8 @@ export function Popover({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const pointerDownInsideRef = useRef(false);
   const dismissedOnPointerDownRef = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   useEffect(() => {
     pointerDownInsideRef.current = false;
@@ -46,13 +52,16 @@ export function Popover({
       if (anchorRef?.current?.contains(target)) {
         return true;
       }
+      if (extraInsideRef?.current?.contains(target)) {
+        return true;
+      }
       return false;
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (closeOnEscape && event.key === "Escape") {
         event.stopPropagation();
-        onOpenChange(false);
+        onOpenChangeRef.current(false);
       }
     };
 
@@ -66,7 +75,17 @@ export function Popover({
       } else {
         pointerDownInsideRef.current = false;
         dismissedOnPointerDownRef.current = true;
-        onOpenChange(false);
+        onOpenChangeRef.current(false);
+      }
+    };
+
+    const handleClickCapture = (event: MouseEvent) => {
+      if (!closeOnOutsideClick) {
+        return;
+      }
+      if (isInside(event.target)) {
+        pointerDownInsideRef.current = true;
+        dismissedOnPointerDownRef.current = false;
       }
     };
 
@@ -81,11 +100,12 @@ export function Popover({
       if (wasInside || alreadyDismissed || isInside(event.target)) {
         return;
       }
-      onOpenChange(false);
+      onOpenChangeRef.current(false);
     };
 
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("click", handleClickCapture, true);
     document.addEventListener("click", handleClick);
 
     return () => {
@@ -93,9 +113,10 @@ export function Popover({
       dismissedOnPointerDownRef.current = false;
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("click", handleClickCapture, true);
       document.removeEventListener("click", handleClick);
     };
-  }, [open, onOpenChange, anchorRef, closeOnEscape, closeOnOutsideClick]);
+  }, [open, anchorRef, extraInsideRef, closeOnEscape, closeOnOutsideClick]);
 
   if (!open) {
     return null;
@@ -107,8 +128,9 @@ export function Popover({
       role={role}
       tabIndex={tabIndex}
       className={cn(
-        "tq-glass rounded-lg border border-outline-variant/80 p-panel-padding text-on-surface",
-        "focus-visible:outline-2 focus-visible:outline-primary",
+        !bare &&
+          "tq-glass rounded-lg border border-outline-variant/80 p-panel-padding text-on-surface",
+        !bare && "focus-visible:outline-2 focus-visible:outline-primary",
         className,
       )}
       {...props}

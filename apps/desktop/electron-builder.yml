@@ -4,14 +4,40 @@ directories:
   output: dist
 files:
   - out/**
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+beforePack: ./scripts/before-pack.cjs
+extraResources:
+  - from: resources/tray
+    to: tray
+  - from: resources/icon.png
+    to: icon.png
 mac:
   category: public.app-category.productivity
+  icon: build/icon.icns
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.inherit.plist
+  extraResources:
+    - from: native/macos/build/tranquility-macos-helper
+      to: native/macos/tranquility-macos-helper
+    - from: build/inference
+      to: inference
+  binaries:
+    - Contents/Resources/native/macos/tranquility-macos-helper
+    - Contents/Resources/inference/python/bin/python3
+    - Contents/Resources/inference/bin/tranquility-avspeech
   extendInfo:
     LSUIElement: true
     NSMicrophoneUsageDescription: "Tranquility needs microphone access for offline dictation."
+    NSSpeechRecognitionUsageDescription: "Tranquility uses speech recognition to transcribe your dictation on this Mac."
 win:
+  icon: build/icon.ico
   target:
     - nsis
 linux:
+  icon: build/icons
   target:
     - AppImage

@@ -53,9 +53,11 @@ export type HardwareCompatibility = z.infer<typeof HardwareCompatibilitySchema>;
 export const ProviderCapabilitiesSchema = z.object({
   streaming_input: z.boolean(),
   streaming_output: z.boolean(),
-  word_timestamps: z.boolean(),
+  native_speed: z.boolean(),
   voice_cloning: z.boolean(),
   offline: z.boolean(),
+  native_pitch: z.boolean().default(false),
+  expressiveness: z.boolean().default(false),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
@@ -65,6 +67,7 @@ export const ModelDescriptorSchema = z.object({
   provider_id: z.string(),
   kind: ProviderKindSchema,
   installed: z.boolean(),
+  size_bytes: z.number().int().nonnegative().nullable().default(null),
   state: ModelLifecycleStateSchema,
   supported_languages: z.array(z.string()),
   voices: z.array(VoiceDescriptorSchema).default([]),

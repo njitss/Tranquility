@@ -1,8 +1,28 @@
-import { Text, cn } from "@tranquility/design-system";
-import type { OverlayPhase, OverlayViewState } from "@tranquility/shared";
+import {
+  AlertCircle,
+  Icon,
+  IconButton,
+  LoaderCircle,
+  Mic,
+  Pause,
+  Play,
+  Square,
+  Text,
+  cn,
+} from "@tranquility/design-system";
+import {
+  DICTATION_RECORDING_SUBTITLE,
+  DICTATION_TRANSCRIBING_SUBTITLE,
+  type OverlayPhase,
+  type OverlayViewState,
+  dictationErrorCopy,
+} from "@tranquility/shared";
 
 export interface OverlayPillProps {
   overlay: OverlayViewState;
+  onPause?: () => void;
+  onResume?: () => void;
+  onStop?: () => void;
 }
 
 const PHASE_DOT_STYLES: Record<OverlayPhase, string> = {
@@ -14,16 +34,77 @@ const PHASE_DOT_STYLES: Record<OverlayPhase, string> = {
   error: "bg-error",
 };
 
-export function OverlayPill({ overlay }: OverlayPillProps) {
+export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillProps) {
   const subtitleText =
-    overlay.errorMessage ??
-    overlay.subtitle ??
-    (overlay.phase === "idle" ? "Tranquility ready" : overlay.phase);
+    overlay.errorMessage ?? overlay.subtitle ?? (overlay.phase === "idle" ? "" : overlay.phase);
+  const hasSession = overlay.sessionId !== null;
+  const isSpeaking = overlay.phase === "speaking";
+  const isPaused = overlay.phase === "paused";
+  const isReadAloudError = overlay.phase === "error" && hasSession;
+  const isDictationOverlay =
+    !hasSession &&
+    (overlay.phase === "recording" ||
+      overlay.phase === "transcribing" ||
+      (overlay.phase === "error" && overlay.source === "dictation"));
+  const showPlayPause = hasSession && (isSpeaking || isPaused);
+  const showStop = isReadAloudError || showPlayPause;
+
+  if (isDictationOverlay) {
+    const isRecording = overlay.phase === "recording";
+    const isTranscribing = overlay.phase === "transcribing";
+    const isError = overlay.phase === "error";
+    const dictationCopy = isRecording
+      ? DICTATION_RECORDING_SUBTITLE
+      : isTranscribing
+        ? DICTATION_TRANSCRIBING_SUBTITLE
+        : (overlay.errorMessage ?? dictationErrorCopy("recognition-failed"));
+
+    return (
+      <div className="w-screen h-dvh flex items-center justify-center p-1.5">
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "pointer-events-none select-none tq-glass border rounded-full px-4 py-2 inline-flex items-center gap-2.5 max-w-full text-on-surface",
+            isError ? "border-error/35" : "border-outline-variant/85",
+          )}
+          data-testid="overlay-pill"
+        >
+          {isRecording ? (
+            <span
+              className="relative inline-flex items-center justify-center w-4 h-4 shrink-0"
+              aria-hidden="true"
+            >
+              <span className="absolute inset-0 rounded-full bg-primary/25 animate-pulse" />
+              <Icon icon={Mic} size="sm" fill="currentColor" className="relative text-primary" />
+            </span>
+          ) : null}
+          {isTranscribing ? (
+            <Icon icon={LoaderCircle} size="sm" className="animate-spin text-primary shrink-0" />
+          ) : null}
+          {isError ? (
+            <Icon icon={AlertCircle} size="sm" className="text-error shrink-0" aria-hidden="true" />
+          ) : null}
+          <Text
+            as="span"
+            variant={isError ? "label-md" : "label-lg"}
+            className={cn(
+              "text-on-surface whitespace-nowrap",
+              isError && "font-medium leading-tight",
+            )}
+            data-testid="overlay-subtitle"
+          >
+            {dictationCopy}
+          </Text>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="w-screen h-screen flex items-center justify-center p-1.5">
+    <div className="w-screen h-dvh flex items-center justify-center p-1.5">
       <div
-        className="tq-pill-glass flex items-center gap-2.5 w-full min-h-[54px] px-gutter-md py-2.5 rounded-full border border-outline-variant text-on-surface"
+        className="tq-pill-glass flex items-center gap-2.5 w-full max-w-(--tq-layout-overlay-pill-max-width) min-h-(--tq-layout-overlay-pill-min-height) px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
         data-testid="overlay-pill"
       >
         <span
@@ -33,7 +114,7 @@ export function OverlayPill({ overlay }: OverlayPillProps) {
           )}
           aria-hidden="true"
         />
-        <div className="flex flex-col min-w-0 overflow-hidden">
+        <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <Text as="span" variant="label-sm" data-testid="overlay-phase">
             {overlay.phase}
           </Text>
@@ -47,6 +128,34 @@ export function OverlayPill({ overlay }: OverlayPillProps) {
             {subtitleText}
           </Text>
         </div>
+        {showPlayPause || showStop ? (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {showPlayPause ? (
+              <IconButton
+                variant="primary"
+                size="lg"
+                type="button"
+                aria-label={isSpeaking ? "Pause Read-Aloud" : "Play Read-Aloud"}
+                onClick={isSpeaking ? onPause : onResume}
+                className="shadow-control active:scale-95"
+              >
+                <Icon icon={isSpeaking ? Pause : Play} size="xs" />
+              </IconButton>
+            ) : null}
+            {showStop ? (
+              <IconButton
+                variant="soft"
+                size="lg"
+                type="button"
+                aria-label="Stop Read-Aloud"
+                onClick={onStop}
+                className="hover:border-error/60 hover:text-error active:scale-95"
+              >
+                <Icon icon={Square} size="xs" />
+              </IconButton>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

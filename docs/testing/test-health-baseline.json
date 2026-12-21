@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "recordedAt": "2026-12-21T04:18:35.512Z",
+  "summary": {
+    "tests": 1900,
+    "skipped": 1
+  },
+  "packages": {
+    "shared": {
+      "tests": 144,
+      "skipped": 0,
+      "coverage": {
+        "lines": 95.59,
+        "branches": 86.91
+      }
+    },
+    "design-system": {
+      "tests": 64,
+      "skipped": 0,
+      "coverage": {
+        "lines": 94.83,
+        "branches": 80.72
+      }
+    },
+    "mcp-bridge": {
+      "tests": 21,
+      "skipped": 0,
+      "coverage": {
+        "lines": 93.58,
+        "branches": 79.01
+      }
+    },
+    "desktop": {
+      "tests": 1521,
+      "skipped": 1,
+      "coverage": {
+        "lines": 91.26,
+        "branches": 86.4
+      }
+    },
+    "inference": {
+      "tests": 150,
+      "skipped": 0,
+      "coverage": {
+        "lines": 96.64784756527875,
+        "branches": 87.40554156171285
+      }
+    }
+  }
+}

@@ -1,0 +1,318 @@
+# Main-only GitHub Release workflow.
+#
+# - Triggered only by pushing a stable vX.Y.Z tag. No branch trigger and no manual dispatch:
+#   ready-for-release pushes and unmerged commits can never publish.
+# - guard rejects non-tag refs, malformed/prerelease tags, missing origin/main, tags whose commit
+#   is not contained in origin/main, tag/desktop-package version mismatches, and tags that already
+#   have a GitHub Release.
+# - Uses the built-in GITHUB_TOKEN with least-privilege permissions; no Apple signing credentials
+#   or secrets are used. Release build/package steps require the
+#   TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret (the non-confidential installed-app
+#   Google OAuth client secret) and inject it into the packaged main bundle at build time.
+# - GITHUB_TOKEN workflow-file permission caveat: if main changes workflow files while a release
+#   run is in progress, creating or editing the release may fail with 404/403. Retry once the
+#   workflow files match the tag, or use a future GitHub App/PAT with workflow permission. Do not
+#   add a `workflows` permission key.
+# - Release notes are an optional tag-named UTF-8 Markdown prelude (docs/releases/vX.Y.Z.md),
+#   followed by the fixed Installation section, followed by GitHub generated notes. GitHub caps
+#   release bodies at 125,000 characters; this workflow uses a single gh release create call with
+#   --generate-notes and --notes-file. A two-call generate-notes flow is a future fallback only if
+#   release notes ever grow near that limit.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag
+        id: validate
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ] || [ "${REF#refs/tags/}" = "$REF" ]; then
+            echo "::error::Release workflow requires a tag ref; non-tag ref '$REF' (ref_type '$REF_TYPE') is not allowed. Release publishing is only allowed from stable vX.Y.Z tags."
+            exit 1
+          fi
+
+          tag="${REF#refs/tags/}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tag '$tag' is malformed or a prerelease. Only stable tags matching ^vX.Y.Z$ are allowed."
+            exit 1
+          fi
+
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::origin/main is missing; cannot verify that '$tag' is contained in main. Ensure main exists and full-history checkout fetched it."
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Tag '$tag' points to commit $(git rev-parse HEAD), which is not contained in origin/main. Release tags must point to a commit already merged into main; never tag ready-for-release or an unmerged commit."
+            exit 1
+          fi
+
+          version="$(python3 -c 'import json; print(json.load(open("apps/desktop/package.json"))["version"])')"
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::Version mismatch: tag '$tag' does not equal 'v$version' from apps/desktop/package.json. Update the desktop version on main before tagging."
+            exit 1
+          fi
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::A GitHub Release already exists for tag '$tag'. Refusing to overwrite or duplicate it; delete the existing release or push a new version tag."
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: guard
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [guard, verify]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assert arm64 macOS runner
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          if [ "$arch" != "arm64" ]; then
+            echo "::error::Release builds require an arm64 macOS runner; got '$arch'."
+            exit 1
+          fi
+          echo "Runner architecture: $arch"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require Google OAuth client secret for release build
+        env:
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(printf '%s' "$TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET" | tr -d '[:space:]')" ]; then
+            echo "::error::Missing TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret; release builds require it so the bundled Google Drive OAuth client can exchange and refresh tokens."
+            exit 1
+          fi
+
+      - name: Build workspace packages needed by desktop
+        env:
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: pnpm build
+
+      - name: Package ad-hoc arm64 macOS artifacts
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: pnpm --filter @tranquility/desktop dist:mac
+
+      - name: Verify ad-hoc arm64 artifacts
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          APP="apps/desktop/dist/mac-arm64/Tranquility.app"
+          DMG="apps/desktop/dist/Tranquility-${VERSION}-arm64.dmg"
+          ZIP="apps/desktop/dist/Tranquility-${VERSION}-arm64-mac.zip"
+
+          for artifact in "$APP" "$DMG" "$ZIP"; do
+            if [ ! -e "$artifact" ]; then
+              echo "::error::Expected packaging artifact $artifact was not produced."
+              exit 1
+            fi
+          done
+
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          nested_binaries=(
+            "$APP/Contents/MacOS/Tranquility"
+            "$APP/Contents/Resources/native/macos/tranquility-macos-helper"
+            "$APP/Contents/Resources/inference/bin/tranquility-avspeech"
+            "$APP/Contents/Resources/inference/python/bin/python3"
+          )
+          for binary in "${nested_binaries[@]}"; do
+            codesign --verify --strict --verbose=2 "$binary"
+            signature="$(codesign -dv --verbose=4 "$binary" 2>&1)"
+            if ! grep -q '^Signature=adhoc$' <<< "$signature"; then
+              echo "::error::$binary does not report an ad-hoc signature (Signature=adhoc)."
+              exit 1
+            fi
+            if ! grep -q '^TeamIdentifier=not set$' <<< "$signature"; then
+              echo "::error::$binary unexpectedly has a TeamIdentifier; ad-hoc builds must report TeamIdentifier=not set."
+              exit 1
+            fi
+            archs="$(lipo -archs "$binary")"
+            if [ "$archs" != "arm64" ]; then
+              echo "::error::$binary architecture is '$archs'; expected arm64 only."
+              exit 1
+            fi
+          done
+
+          hdiutil verify "$DMG"
+          unzip -tq "$ZIP"
+
+      - name: Report expected ad-hoc non-gates (informational only)
+        run: |
+          APP="apps/desktop/dist/mac-arm64/Tranquility.app"
+          # Ad-hoc builds are not notarized, so spctl --assess rejection and stapler validate
+          # failure are expected and are NOT verification gates.
+          spctl --assess --type execute --verbose=4 "$APP" || true
+          xcrun stapler validate "$APP" || true
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            apps/desktop/dist/Tranquility-${{ needs.guard.outputs.version }}-arm64.dmg
+            apps/desktop/dist/Tranquility-${{ needs.guard.outputs.version }}-arm64-mac.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [guard, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.guard.outputs.tag }}
+      VERSION: ${{ needs.guard.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: apps/desktop/dist
+
+      - name: Compose release notes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          prelude_path = Path("docs/releases") / f"{tag}.md"
+          notes_path = Path(os.environ["RUNNER_TEMP"]) / "tranquility-release-notes.md"
+
+          sections = []
+          if prelude_path.is_file():
+              try:
+                  prelude = prelude_path.read_text(encoding="utf-8")
+              except UnicodeDecodeError as exc:
+                  print(f"::error::Release prelude {prelude_path} must be valid UTF-8: {exc}")
+                  raise SystemExit(1)
+              trimmed = "\n".join(line.rstrip() for line in prelude.splitlines()).strip()
+              if trimmed:
+                  sections.append(trimmed)
+
+          sections.append(f"""## Installation (macOS)
+
+          Tranquility requires an Apple Silicon Mac (arm64).
+
+          1. Download the `Tranquility-{version}-arm64.dmg` asset below and open it.
+          2. Drag **Tranquility** into **Applications**, then eject the disk image.
+          3. Open **Tranquility** from **Applications**.
+
+          This build is **ad-hoc signed** and not notarized by Apple, so macOS Gatekeeper will block it on first launch. Open **System Settings → Privacy & Security**, scroll to Security, click **Open Anyway** next to Tranquility, confirm **Open**, then enter your login password. On macOS Sequoia and later, Control-click → Open no longer works.
+
+          If macOS reports the app as damaged or **Open Anyway** is not shown, first verify you downloaded the official artifact. For a trusted copy only, remove the quarantine flag and open the app again:
+
+          ```bash
+          xattr -dr com.apple.quarantine /Applications/Tranquility.app
+          ```
+
+          Do not disable Gatekeeper globally. Prefer the DMG; if you use the ZIP, unzip it, move **Tranquility.app** into **Applications**, and follow the same Gatekeeper steps. Both formats preserve quarantine when downloaded through a browser. Because this build is ad-hoc signed, macOS may treat later builds as a different app for Keychain and permission prompts, and automatic in-app updates are not supported — download future releases from GitHub Releases.""")
+
+          notes_path.write_text("\n\n".join(sections) + "\n", encoding="utf-8")
+          PY
+
+      - name: Preflight release assets
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dist_files=(apps/desktop/dist/*)
+          if [ "${#dist_files[@]}" -ne 2 ]; then
+            echo "::error::Expected exactly two release assets (one DMG and one ZIP), found ${#dist_files[@]}. Blockmaps and other files must not be published."
+            exit 1
+          fi
+          dmg="apps/desktop/dist/Tranquility-${VERSION}-arm64.dmg"
+          zip="apps/desktop/dist/Tranquility-${VERSION}-arm64-mac.zip"
+          if [ ! -f "$dmg" ] || [ ! -f "$zip" ]; then
+            echo "::error::Expected release assets $dmg and $zip; found: ${dist_files[*]}"
+            exit 1
+          fi
+          limit=$((2 * 1024 * 1024 * 1024))
+          for asset in "$dmg" "$zip"; do
+            bytes="$(wc -c < "$asset" | tr -d '[:space:]')"
+            if [ "$bytes" -ge "$limit" ]; then
+              echo "::error::Release asset $asset is $bytes bytes, exceeding the 2 GiB preflight limit."
+              exit 1
+            fi
+            echo "$(basename "$asset"): $bytes bytes"
+          done
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::A GitHub Release already exists for tag '$TAG'. Refusing to publish a duplicate."
+            exit 1
+          fi
+          dmg="apps/desktop/dist/Tranquility-${VERSION}-arm64.dmg"
+          zip="apps/desktop/dist/Tranquility-${VERSION}-arm64-mac.zip"
+          notes="$RUNNER_TEMP/tranquility-release-notes.md"
+          if ! gh release create "$TAG" --verify-tag --generate-notes --notes-file "$notes" --title "Tranquility $TAG" "$dmg" "$zip"; then
+            echo "::error::gh release create failed for $TAG. If the error is 404/403 and main changed workflow files during this run, retry once workflow files match the tag or use a future App/PAT with workflow permission (without adding a workflows permission key)."
+            exit 1
+          fi

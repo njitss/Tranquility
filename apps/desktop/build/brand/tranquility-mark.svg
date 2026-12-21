@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="43" fill="none" stroke="currentColor" stroke-width="10" />
+  <g transform="rotate(210 50 50)">
+    <path
+      fill="currentColor"
+      fill-rule="evenodd"
+      d="M50 11.6 A38.4 38.4 0 0 0 50 88.4 A19.2 19.2 0 0 0 50 50 A19.2 19.2 0 0 1 50 11.6 Z M50 64 A5.2 5.2 0 1 0 50 74.4 A5.2 5.2 0 1 0 50 64 Z"
+    />
+    <circle cx="50" cy="30.8" r="5.2" fill="currentColor" />
+  </g>
+</svg>

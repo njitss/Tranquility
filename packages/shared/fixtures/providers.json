@@ -9,9 +9,11 @@
       "capabilities": {
         "streaming_input": true,
         "streaming_output": false,
-        "word_timestamps": false,
+        "native_speed": false,
         "voice_cloning": false,
-        "offline": true
+        "offline": true,
+        "native_pitch": false,
+        "expressiveness": false
       },
       "supported_languages": ["auto", "en", "nl"],
       "voices": [],
@@ -51,6 +53,7 @@
           "provider_id": "mock-stt",
           "kind": "stt",
           "installed": true,
+          "size_bytes": null,
           "state": "unloaded",
           "supported_languages": ["auto", "en", "nl"],
           "voices": [],
@@ -85,9 +88,11 @@
       "capabilities": {
         "streaming_input": false,
         "streaming_output": true,
-        "word_timestamps": true,
+        "native_speed": true,
         "voice_cloning": false,
-        "offline": true
+        "offline": true,
+        "native_pitch": true,
+        "expressiveness": true
       },
       "supported_languages": ["en", "nl"],
       "voices": [
@@ -126,6 +131,7 @@
           "provider_id": "mock-tts",
           "kind": "tts",
           "installed": true,
+          "size_bytes": null,
           "state": "unloaded",
           "supported_languages": ["en", "nl"],
           "voices": [

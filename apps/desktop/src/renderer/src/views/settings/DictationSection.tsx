@@ -1,280 +1,235 @@
+import { Badge, Card, Icon, Mic, SectionHeader, Sparkles } from "@tranquility/design-system";
 import {
-  Badge,
-  Button,
-  Card,
-  CollapsibleSection,
-  Field,
-  FieldLabel,
-  Input,
-  SegmentedControl,
-  Select,
-  Text,
-} from "@tranquility/design-system";
-import type {
-  ActiveSlotStatus,
-  AppSettings,
-  DictationMode,
-  JsonSchemaProperty,
-  ModelLifecycleState,
-  PartialAppSettings,
-  ProviderDescriptor,
+  type AppSettings,
+  DICTATION_AVAILABLE,
+  type DictationStatus,
+  type PartialAppSettings,
 } from "@tranquility/shared";
-import { SchemaConfigFields } from "./SchemaConfigFields.js";
+import { useId, useState } from "react";
+import { DictationEnginePanel } from "./DictationEnginePanel.js";
+import { DictationStatusBadge } from "./DictationStatusBadge.js";
+import { DictationStatusDetails } from "./DictationStatusDetails.js";
+import {
+  languageOptionLabel,
+  onDeviceLanguageOptions,
+  shortcutWarning,
+} from "./dictationHelpers.js";
 import { shouldShowRow } from "./search.js";
-import { modelStateTone } from "./status.js";
+
+export const DICTATION_ENGINE_DESCRIPTION =
+  "Runs speech recognition locally on your Mac so dictation works offline and stays private.";
+export const DICTATION_USAGE_HINT =
+  "Dictation uses Apple’s on-device speech and pastes the transcript into the active app.";
 
 export interface DictationSectionProps {
   settings: AppSettings;
-  providers: readonly ProviderDescriptor[];
-  activeSlot: ActiveSlotStatus | null;
-  mockMode: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  searchQuery: string;
-  sectionMatches: boolean;
-  modelBusy: boolean;
+  dictation: DictationStatus;
+  searchQuery?: string;
+  sectionMatches?: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
-  onLoadModel: () => void;
-  onUnloadModel: () => void;
+  onDownloadLanguage?: () => void;
+  downloadProgress?: number | null;
+  downloadError?: boolean;
 }
 
-const ACTIVATION_OPTIONS: ReadonlyArray<{ value: DictationMode; label: string }> = [
-  { value: "hold", label: "Hold to talk" },
-  { value: "toggle", label: "Toggle" },
-];
+export const DICTATION_COMING_SOON_COPY =
+  "Dictation is coming soon. On-device speech recognition isn’t available yet.";
+
+function DictationComingSoonSection({
+  searchQuery = "",
+  sectionMatches = false,
+}: Pick<DictationSectionProps, "searchQuery" | "sectionMatches">) {
+  const showCopy = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Coming soon",
+    DICTATION_COMING_SOON_COPY,
+  );
+  return (
+    <Card variant="shell" data-testid="dictation-section">
+      <div className="flex flex-col gap-gutter-sm">
+        <SectionHeader
+          title="Dictation (STT)"
+          icon={Mic}
+          className="px-1.5 py-1"
+          trailing={
+            <Badge
+              data-testid="dictation-status-badge"
+              variant="status"
+              tone="neutral"
+              className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal"
+            >
+              <Icon icon={Sparkles} size="xs" className="text-primary" />
+              <span>Coming soon</span>
+            </Badge>
+          }
+        />
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2 px-2 py-1.5">
+            {showCopy ? (
+              <p
+                data-testid="dictation-coming-soon-copy"
+                className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant"
+              >
+                {DICTATION_COMING_SOON_COPY}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 /**
- * Collapsible Dictation (STT) configuration, model lifecycle, and dynamic provider schema section.
+ * Compact Stitch-style Dictation (STT) section. While gated off it shows a non-actionable Coming soon card.
  */
-export function DictationSection({
+export function DictationSection(props: DictationSectionProps) {
+  if (!DICTATION_AVAILABLE) {
+    return (
+      <DictationComingSoonSection
+        searchQuery={props.searchQuery}
+        sectionMatches={props.sectionMatches}
+      />
+    );
+  }
+  return <AvailableDictationSection {...props} />;
+}
+
+function AvailableDictationSection({
   settings,
-  providers,
-  activeSlot,
-  mockMode,
-  open,
-  onOpenChange,
-  searchQuery,
-  sectionMatches,
-  modelBusy,
+  dictation,
+  searchQuery = "",
+  sectionMatches = false,
   onUpdateSettings,
-  onLoadModel,
-  onUnloadModel,
+  onDownloadLanguage,
+  downloadProgress,
+  downloadError,
 }: DictationSectionProps) {
-  const selectedProvider = providers.find((p) => p.id === settings.stt.providerId);
-  const models = selectedProvider?.models ?? [];
-  const selectedModel = models.find((m) => m.id === settings.stt.modelId);
-
-  const languages = selectedModel?.supported_languages.length
-    ? selectedModel.supported_languages
-    : selectedProvider?.supported_languages.length
-      ? selectedProvider.supported_languages
-      : [settings.stt.language];
-
-  const slotState: ModelLifecycleState =
-    activeSlot &&
-    activeSlot.provider_id === settings.stt.providerId &&
-    activeSlot.model_id === settings.stt.modelId
-      ? activeSlot.state
-      : (selectedModel?.state ?? "unloaded");
-
-  const mergedProperties: Record<string, JsonSchemaProperty> = Object.fromEntries(
-    Object.entries({
-      ...(selectedProvider?.settings_schema.properties ?? {}),
-      ...(selectedModel?.settings_schema.properties ?? {}),
-    }).filter(([key]) => mockMode || key !== "mock_transcript"),
+  const [engineExpanded, setEngineExpanded] = useState(false);
+  const enginePanelId = useId();
+  const isSearching = searchQuery.trim().length > 0;
+  const showStatus = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Apple Speech",
+    "On-device",
+    "Unavailable",
+    "Ready",
+    "Checking on-device Dictation…",
+    "Mock Dictation",
+    "Test mode",
+    "Test builds use a deterministic mock transcript.",
+    "Download Language",
+    "Downloading on-device speech",
+    "On-device Dictation",
+    "Restart Tranquility",
+    "Couldn’t download on-device speech. Try again.",
   );
-
-  const providerConfig = settings.stt.providerConfig[settings.stt.providerId] ?? {};
-  const showFallbackMockTranscript = mockMode && !("mock_transcript" in mergedProperties);
-
-  const handleSchemaChange = (key: string, value: unknown) => {
-    void onUpdateSettings({
-      stt: {
-        providerConfig: {
-          ...settings.stt.providerConfig,
-          [settings.stt.providerId]: {
-            ...providerConfig,
-            [key]: value,
-          },
-        },
-      },
-    });
-  };
+  const showLanguage = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Language",
+    "Auto-detect (System)",
+    "Uses your Mac’s language by default.",
+    "Resolves to",
+  );
+  const showShortcut = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Shortcut",
+    "Hold",
+    "Toggle",
+    "Alt+Space",
+    "⌥ Space",
+    "Dictation trigger mode",
+    "Hold Alt+Space to dictate.",
+    "Press Alt+Space to start and stop dictating.",
+    "Hold mode needs Input Monitoring. Grant Input Monitoring or switch to Toggle.",
+    "Alt+Space is unavailable.",
+    "On-device Dictation shortcut is unavailable.",
+  );
+  const showEngineSubsection =
+    showLanguage ||
+    showShortcut ||
+    shouldShowRow(
+      searchQuery,
+      sectionMatches,
+      "On-Device Speech Engine",
+      "Configure the local speech recognition language and dictation shortcut.",
+    );
+  const engineBodyOpen = engineExpanded || (isSearching && (showLanguage || showShortcut));
+  const languageOptions = onDeviceLanguageOptions(dictation.supportedLanguages);
+  const requestedLanguage = settings.stt.language;
+  const hasSelectedLanguageOption =
+    requestedLanguage === "auto" ||
+    languageOptions.some((language) => language.id === requestedLanguage);
+  const resolvedHelper =
+    requestedLanguage !== "auto"
+      ? null
+      : dictation.resolvedLocale
+        ? `Resolves to ${languageOptionLabel(dictation.resolvedLocale, dictation.supportedLanguages)} from macOS.`
+        : "Uses your Mac’s language by default.";
+  const warning = shortcutWarning(dictation);
+  const downloadLanguageMatches = dictation.requestedLanguage === settings.stt.language;
+  const modernSpeechPath =
+    dictation.engine === "apple-speech" && dictation.api === "speech-analyzer";
+  const downloadInProgress =
+    dictation.state === "unavailable" &&
+    dictation.reason === "assets-downloading" &&
+    modernSpeechPath &&
+    downloadLanguageMatches;
+  const downloadAvailable =
+    dictation.state === "unavailable" &&
+    dictation.reason === "assets-missing" &&
+    modernSpeechPath &&
+    downloadLanguageMatches;
 
   return (
-    <Card>
-      <CollapsibleSection
-        title="Dictation (Speech-to-Text)"
-        open={open}
-        onOpenChange={onOpenChange}
-        trailing={
-          <Badge variant="status" tone={modelStateTone(slotState)}>
-            {slotState}
-          </Badge>
-        }
-      >
-        <div className="flex flex-col gap-gutter-md pt-gutter-xs">
-          {shouldShowRow(searchQuery, sectionMatches, "Load STT Model", "Unload") && (
-            <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-              <Text variant="ui-md" tone="muted">
-                {selectedProvider?.description ?? "Select an STT provider and load a model."}
-              </Text>
-              <div className="flex items-center gap-gutter-sm">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={modelBusy || slotState === "loading" || slotState === "downloading"}
-                  onClick={onLoadModel}
-                >
-                  Load STT Model
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={modelBusy || slotState === "unloaded"}
-                  onClick={onUnloadModel}
-                >
-                  Unload
-                </Button>
-              </div>
-            </div>
-          )}
+    <Card variant="shell" data-testid="dictation-section">
+      <div className="flex flex-col gap-gutter-sm">
+        <SectionHeader
+          title="Dictation (STT)"
+          icon={Mic}
+          className="px-1.5 py-1"
+          trailing={<DictationStatusBadge dictation={dictation} />}
+        />
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2 px-2 py-1.5">
+            {showStatus ? (
+              <DictationStatusDetails
+                dictation={dictation}
+                onDownloadLanguage={onDownloadLanguage}
+                downloadProgress={downloadProgress}
+                downloadError={downloadError}
+                canDownload={downloadAvailable}
+                downloadInProgress={downloadInProgress}
+              />
+            ) : null}
 
-          {activeSlot?.error_message ? (
-            <Text variant="ui-md" className="text-status-err">
-              {activeSlot.error_message}
-            </Text>
-          ) : null}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
-            {shouldShowRow(searchQuery, sectionMatches, "Provider") && (
-              <Field>
-                <FieldLabel htmlFor="stt-provider">Provider</FieldLabel>
-                <Select
-                  id="stt-provider"
-                  value={settings.stt.providerId}
-                  onChange={(e) => {
-                    const nextProviderId = e.target.value;
-                    const nextProvider = providers.find((p) => p.id === nextProviderId);
-                    const nextModel = nextProvider?.models[0];
-                    const supportedLangs =
-                      nextModel?.supported_languages ?? nextProvider?.supported_languages ?? [];
-                    const nextLanguage = supportedLangs.includes(settings.stt.language)
-                      ? settings.stt.language
-                      : (supportedLangs[0] ?? settings.stt.language);
-                    void onUpdateSettings({
-                      stt: {
-                        providerId: nextProviderId,
-                        ...(nextModel ? { modelId: nextModel.id } : {}),
-                        language: nextLanguage,
-                      },
-                    });
-                  }}
-                >
-                  {providers.length > 0 ? (
-                    providers.map((provider) => (
-                      <option key={provider.id} value={provider.id}>
-                        {provider.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.stt.providerId}>{settings.stt.providerId}</option>
-                  )}
-                </Select>
-              </Field>
-            )}
-
-            {shouldShowRow(searchQuery, sectionMatches, "Model") && (
-              <Field>
-                <FieldLabel htmlFor="stt-model">Model</FieldLabel>
-                <Select
-                  id="stt-model"
-                  value={settings.stt.modelId}
-                  onChange={(e) => void onUpdateSettings({ stt: { modelId: e.target.value } })}
-                >
-                  {models.length > 0 ? (
-                    models.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.stt.modelId}>{settings.stt.modelId}</option>
-                  )}
-                </Select>
-              </Field>
-            )}
-
-            {shouldShowRow(searchQuery, sectionMatches, "Language") && (
-              <Field>
-                <FieldLabel htmlFor="stt-language">Language</FieldLabel>
-                <Select
-                  id="stt-language"
-                  value={settings.stt.language}
-                  onChange={(e) => void onUpdateSettings({ stt: { language: e.target.value } })}
-                >
-                  {languages.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            )}
+            {showEngineSubsection ? (
+              <DictationEnginePanel
+                expanded={engineBodyOpen}
+                panelId={enginePanelId}
+                onToggle={() => setEngineExpanded((expanded) => !expanded)}
+                showLanguage={showLanguage}
+                showShortcut={showShortcut}
+                warning={warning}
+                dictation={dictation}
+                settings={settings}
+                languageOptions={languageOptions}
+                requestedLanguage={requestedLanguage}
+                hasSelectedLanguageOption={hasSelectedLanguageOption}
+                resolvedHelper={resolvedHelper}
+                downloadInProgress={downloadInProgress}
+                engineDescription={DICTATION_ENGINE_DESCRIPTION}
+                usageHint={DICTATION_USAGE_HINT}
+                onUpdateSettings={onUpdateSettings}
+              />
+            ) : null}
           </div>
-
-          {shouldShowRow(
-            searchQuery,
-            sectionMatches,
-            "Activation Mode",
-            "Hold to talk",
-            "Toggle",
-          ) && (
-            <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-              <Text as="span" variant="label-md" tone="muted">
-                Activation Mode
-              </Text>
-              <SegmentedControl
-                label="Activation Mode"
-                options={ACTIVATION_OPTIONS}
-                value={settings.stt.activationMode}
-                onChange={(activationMode) => void onUpdateSettings({ stt: { activationMode } })}
-              />
-            </div>
-          )}
-
-          <SchemaConfigFields
-            idPrefix="stt-schema"
-            properties={mergedProperties}
-            values={providerConfig}
-            searchQuery={searchQuery}
-            sectionMatches={sectionMatches}
-            onChange={handleSchemaChange}
-          />
-
-          {showFallbackMockTranscript &&
-          shouldShowRow(
-            searchQuery,
-            sectionMatches,
-            "Mock Transcript Override",
-            "mock_transcript",
-          ) ? (
-            <Field>
-              <FieldLabel htmlFor="stt-mock-transcript">Mock Transcript Override</FieldLabel>
-              <Input
-                id="stt-mock-transcript"
-                value={
-                  typeof providerConfig.mock_transcript === "string"
-                    ? providerConfig.mock_transcript
-                    : ""
-                }
-                placeholder="Hello from Tranquility."
-                onChange={(e) => handleSchemaChange("mock_transcript", e.target.value)}
-              />
-            </Field>
-          ) : null}
         </div>
-      </CollapsibleSection>
+      </div>
     </Card>
   );
 }

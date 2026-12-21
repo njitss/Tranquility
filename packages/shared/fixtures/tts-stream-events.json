@@ -6,23 +6,15 @@
     "timestamp_ms": 1000
   },
   {
-    "type": "word",
-    "session_id": "sess-001",
-    "sentence_index": 0,
-    "word_index": 0,
-    "word": "Hello",
-    "char_start": 0,
-    "char_end": 5,
-    "timestamp_ms": 1005
-  },
-  {
     "type": "sentence",
     "session_id": "sess-001",
     "sentence_index": 0,
     "total_sentences": 2,
     "text": "Hello world.",
-    "audio_base64": "AAAA",
     "sample_rate": 24000,
+    "channels": 1,
+    "sample_format": "f32le",
+    "byte_length": 96000,
     "timestamp_ms": 1010
   },
   {

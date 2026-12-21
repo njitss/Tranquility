@@ -1,0 +1,39 @@
+{
+  "books": [],
+  "collections": [
+    {
+      "id": "col-root",
+      "name": "Root",
+      "createdAt": "2026-11-15T10:00:00.000Z",
+      "updatedAt": "2026-12-01T10:00:00.000Z",
+      "deletedAt": null,
+      "deviceId": "device-fixture",
+      "parentId": null
+    },
+    {
+      "id": "col-child",
+      "name": "Child",
+      "createdAt": "2026-11-15T10:00:00.000Z",
+      "updatedAt": "2026-12-01T10:00:00.000Z",
+      "deletedAt": null,
+      "deviceId": "device-fixture",
+      "parentId": "col-root"
+    },
+    {
+      "id": "col-deleted-child",
+      "name": "Deleted Child",
+      "createdAt": "2026-11-15T10:00:00.000Z",
+      "updatedAt": "2026-12-02T10:00:00.000Z",
+      "deletedAt": "2026-12-02T10:00:00.000Z",
+      "deviceId": "device-other",
+      "parentId": "col-root"
+    }
+  ],
+  "bookCollections": [],
+  "highlights": [],
+  "notes": [],
+  "bookmarks": [],
+  "narrationSettings": [],
+  "pronunciationEntries": [],
+  "spokenPlaces": []
+}

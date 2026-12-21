@@ -6,6 +6,8 @@ import {
   DEFAULT_APP_SETTINGS,
   type PartialAppSettings,
   PartialAppSettingsSchema,
+  repairAppearanceSettings,
+  repairLastHighlightColorSetting,
 } from "@tranquility/shared";
 import { ZodError } from "zod";
 
@@ -27,26 +29,74 @@ export class SettingsStore {
     this.current = this.loadFromDisk();
   }
 
+  private quarantineCorruptFile(): void {
+    const corruptBackup = `${this.filePath}.corrupt.${Date.now()}.json`;
+    try {
+      renameSync(this.filePath, corruptBackup);
+    } catch {
+      // Ignore if backup rename fails; overwrite with defaults below.
+    }
+  }
+
   private loadFromDisk(): AppSettings {
     if (!existsSync(this.filePath)) {
       this.writeAtomically(DEFAULT_APP_SETTINGS);
       return structuredClone(DEFAULT_APP_SETTINGS);
     }
 
+    let parsed: unknown;
     try {
       const raw = readFileSync(this.filePath, "utf-8");
-      const parsed = JSON.parse(raw) as unknown;
-      return AppSettingsSchema.parse(parsed);
+      parsed = JSON.parse(raw);
     } catch (err) {
-      if (!(err instanceof SyntaxError || err instanceof ZodError)) {
+      if (!(err instanceof SyntaxError)) {
         throw err;
       }
-      const corruptBackup = `${this.filePath}.corrupt.${Date.now()}.json`;
-      try {
-        renameSync(this.filePath, corruptBackup);
-      } catch {
-        // Ignore if backup rename fails; overwrite with defaults below.
+      this.quarantineCorruptFile();
+      const fallback = structuredClone(DEFAULT_APP_SETTINGS);
+      this.writeAtomically(fallback);
+      return fallback;
+    }
+
+    let normalized: unknown = parsed;
+    let repairedSettings = false;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rawRecord = parsed as Record<string, unknown>;
+      let candidate = rawRecord;
+      const repair = repairAppearanceSettings(rawRecord.appearance);
+      if (repair.repaired) {
+        candidate = { ...candidate, appearance: repair.appearance };
+        repairedSettings = true;
       }
+      const rawGeneral = rawRecord.general;
+      if (typeof rawGeneral === "object" && rawGeneral !== null && !Array.isArray(rawGeneral)) {
+        const generalRecord = rawGeneral as Record<string, unknown>;
+        const repairedLastColor = repairLastHighlightColorSetting(generalRecord.lastHighlightColor);
+        if (repairedLastColor.repaired) {
+          candidate = {
+            ...candidate,
+            general: {
+              ...generalRecord,
+              lastHighlightColor: repairedLastColor.value,
+            },
+          };
+          repairedSettings = true;
+        }
+      }
+      normalized = candidate;
+    }
+
+    try {
+      const settings = AppSettingsSchema.parse(normalized);
+      if (repairedSettings) {
+        this.writeAtomically(settings);
+      }
+      return settings;
+    } catch (err) {
+      if (!(err instanceof ZodError)) {
+        throw err;
+      }
+      this.quarantineCorruptFile();
       const fallback = structuredClone(DEFAULT_APP_SETTINGS);
       this.writeAtomically(fallback);
       return fallback;
@@ -84,6 +134,14 @@ export class SettingsStore {
         providerConfig: validatedPatch.tts?.providerConfig
           ? { ...this.current.tts.providerConfig, ...validatedPatch.tts.providerConfig }
           : this.current.tts.providerConfig,
+      },
+      storage: {
+        ...this.current.storage,
+        ...(validatedPatch.storage ?? {}),
+      },
+      appearance: {
+        ...this.current.appearance,
+        ...(validatedPatch.appearance ?? {}),
       },
     });
 

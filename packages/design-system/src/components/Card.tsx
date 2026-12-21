@@ -2,16 +2,18 @@ import { type VariantProps, cva } from "class-variance-authority";
 import type { HTMLAttributes } from "react";
 import { cn } from "../utils/cn.js";
 
-export const cardVariants = cva("rounded-lg border border-outline-variant text-on-surface", {
+export const cardVariants = cva("border border-outline-variant text-on-surface", {
   variants: {
     variant: {
-      default: "bg-surface-container-low p-panel-padding",
-      elevated: "tq-glass p-panel-padding border-outline-variant/80",
+      default: "rounded-lg bg-surface-container-low p-panel-padding",
+      elevated: "rounded-lg tq-glass p-panel-padding border-outline-variant/80",
       interactive: [
-        "bg-surface-container-low p-panel-padding cursor-pointer",
+        "rounded-lg bg-surface-container-low p-panel-padding cursor-pointer",
         "hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary",
         "transition-colors duration-state-change ease-state-change",
       ].join(" "),
+      shell: "rounded-shell bg-surface-card p-panel-padding shadow-card",
+      nested: "rounded-control bg-transparent tq-nested-card p-3",
     },
   },
   defaultVariants: {

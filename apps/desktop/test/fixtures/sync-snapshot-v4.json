@@ -1,0 +1,49 @@
+{
+  "formatVersion": 4,
+  "writerDeviceId": "device-fixture",
+  "appVersion": "0.1.0",
+  "exportedAt": "2026-12-20T05:00:00.000Z",
+  "records": {
+    "books": [],
+    "collections": [
+      {
+        "id": "col-root",
+        "name": "Root",
+        "createdAt": "2026-11-15T10:00:00.000Z",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "deletedAt": null,
+        "deviceId": "device-fixture",
+        "parentId": null
+      }
+    ],
+    "bookCollections": [],
+    "highlights": [],
+    "notes": [],
+    "bookmarks": [],
+    "highlightPalette": [
+      {
+        "id": "botanical-sage",
+        "name": "Botanical Sage",
+        "color": "#597D58",
+        "sortOrder": 0,
+        "createdAt": "2000-01-01T00:00:00.000Z",
+        "updatedAt": "2000-01-01T00:00:00.000Z",
+        "deletedAt": null,
+        "deviceId": "00000000-0000-0000-0000-000000000000"
+      },
+      {
+        "id": "hlc-retired-rose",
+        "name": "Retired Rose",
+        "color": "#aa3344",
+        "sortOrder": 5,
+        "createdAt": "2026-11-20T10:00:00.000Z",
+        "updatedAt": "2026-12-02T10:00:00.000Z",
+        "deletedAt": "2026-12-02T10:00:00.000Z",
+        "deviceId": "device-other"
+      }
+    ],
+    "narrationSettings": [],
+    "pronunciationEntries": [],
+    "spokenPlaces": []
+  }
+}

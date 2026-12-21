@@ -14,9 +14,16 @@ dependencies = [
     "websockets>=14.0",
 ]
 
+[project.optional-dependencies]
+mlx = [
+    "mlx-audio; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "misaki[en]; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.0",
+    "huggingface-hub>=0.23.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
     "pytest-cov>=6.0.0",
@@ -42,3 +49,7 @@ ignore = ["B008"]
 [tool.coverage.run]
 source = ["src/tranquility_inference"]
 omit = ["src/tranquility_inference/__main__.py"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 94

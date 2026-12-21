@@ -1,0 +1,24 @@
+{
+  "$description": "Shared Read-Aloud FabPill geometry tokens.",
+  "fab": {
+    "$type": "dimension",
+    "rest-size": {
+      "$value": "2.875rem"
+    },
+    "open-width": {
+      "$value": "19rem"
+    },
+    "open-width-wide": {
+      "$value": "21.25rem"
+    },
+    "open-width-wider": {
+      "$value": "23rem"
+    },
+    "open-width-widest": {
+      "$value": "25.25rem"
+    },
+    "open-height": {
+      "$value": "3.125rem"
+    }
+  }
+}

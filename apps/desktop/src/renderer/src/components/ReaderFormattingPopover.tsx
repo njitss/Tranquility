@@ -1,25 +1,33 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Button,
-  Field,
-  FieldLabel,
+  Card,
+  ChevronDown,
+  Columns2,
+  Contrast,
+  Icon,
+  Input,
+  Maximize2,
+  Minimize2,
   Popover,
   SegmentedControl,
-  Select,
   Slider,
-  Stepper,
   Switch,
   Text,
   cn,
+  resolveReaderTheme,
 } from "@tranquility/design-system";
 import type {
   PartialReaderFormatting,
+  ReaderAlignment,
   ReaderFontFamily,
-  ReaderFontWeight,
   ReaderFormatting,
   ReaderMargins,
   ReaderSurfaceTheme,
 } from "@tranquility/shared";
-import { type RefObject, useId } from "react";
+import { type CSSProperties, type RefObject, useCallback, useId } from "react";
 
 export interface ReaderFormattingPopoverProps {
   open: boolean;
@@ -28,55 +36,70 @@ export interface ReaderFormattingPopoverProps {
   formatting: ReaderFormatting;
   onUpdateFormatting: (patch: PartialReaderFormatting) => void;
   onResetFormatting: () => void;
+  customReaderThemeName?: string | null;
+  onClearCustomReaderTheme?: () => void;
 }
+
+const SURFACE_THEME_VALUES: ReadonlyArray<{
+  value: ReaderSurfaceTheme;
+  label: string;
+}> = [
+  { value: "paper", label: "Paper" },
+  { value: "warm", label: "Warm" },
+  { value: "obsidian", label: "Obsidian" },
+];
 
 const SURFACE_THEME_OPTIONS: ReadonlyArray<{
   value: ReaderSurfaceTheme;
   label: string;
-  swatchClass: string;
+  cardStyle: CSSProperties;
+}> = SURFACE_THEME_VALUES.map((option) => {
+  const colors = resolveReaderTheme({
+    formatting: { surfaceTheme: option.value, matchSystemTheme: false },
+    systemPrefersDark: false,
+  }).colors;
+  return {
+    ...option,
+    cardStyle: {
+      "--tq-swatch-bg": colors.pageBackground,
+      "--tq-swatch-fg": colors.pageText,
+      backgroundColor: "var(--tq-swatch-bg)",
+      color: "var(--tq-swatch-fg)",
+    } as CSSProperties,
+  };
+});
+
+const FONT_FAMILY_CYCLE: readonly ReaderFontFamily[] = ["gelasio", "commissioner", "red-hat-mono"];
+
+const FONT_FAMILY_LABEL: Record<ReaderFontFamily, string> = {
+  gelasio: "Gelasio",
+  commissioner: "Commissioner",
+  "open-dyslexic": "OpenDyslexic",
+  "red-hat-mono": "Red Hat Mono",
+};
+
+const MARGIN_OPTIONS: ReadonlyArray<{
+  value: ReaderMargins;
+  icon: typeof AlignLeft;
+  ariaLabel: string;
 }> = [
-  {
-    value: "paper",
-    label: "Paper",
-    swatchClass: "bg-[#FEFEFC] text-[#1D1D1F] border-outline-variant",
-  },
-  {
-    value: "warm",
-    label: "Warm",
-    swatchClass: "bg-[#EFEAD6] text-[#242524] border-[#D8D0B8]",
-  },
-  {
-    value: "obsidian",
-    label: "Obsidian",
-    swatchClass: "bg-[#242524] text-[#F4F0E6] border-outline-variant",
-  },
+  { value: "tight", icon: Minimize2, ariaLabel: "Tight" },
+  { value: "standard", icon: Columns2, ariaLabel: "Standard" },
+  { value: "wide", icon: Maximize2, ariaLabel: "Wide" },
 ];
 
-const FONT_FAMILY_OPTIONS: ReadonlyArray<{ value: ReaderFontFamily; label: string }> = [
-  { value: "gelasio", label: "Gelasio" },
-  { value: "commissioner", label: "Commissioner" },
-  { value: "open-dyslexic", label: "OpenDyslexic" },
-  { value: "red-hat-mono", label: "Red Hat Mono" },
+const ALIGNMENT_OPTIONS: ReadonlyArray<{
+  value: ReaderAlignment;
+  icon: typeof AlignLeft;
+  ariaLabel: string;
+}> = [
+  { value: "left", icon: AlignLeft, ariaLabel: "Left" },
+  { value: "center", icon: AlignCenter, ariaLabel: "Center" },
+  { value: "right", icon: AlignRight, ariaLabel: "Right" },
 ];
 
-const FONT_WEIGHT_OPTIONS: ReadonlyArray<{ value: ReaderFontWeight; label: string }> = [
-  { value: "regular", label: "Regular" },
-  { value: "medium", label: "Medium" },
-];
-
-const MARGIN_OPTIONS: ReadonlyArray<{ value: ReaderMargins; label: string }> = [
-  { value: "tight", label: "Tight" },
-  { value: "standard", label: "Std" },
-  { value: "wide", label: "Wide" },
-];
-
-const BOOLEAN_TOGGLE_OPTIONS = [
-  ["justifyText", "Justify Text"],
-  ["autoHyphenation", "Auto-Hyphenation"],
-  ["publisherFont", "Publisher Font"],
-  ["showPageNumbers", "Page Numbers"],
-  ["matchSystemTheme", "Match macOS"],
-] as const;
+const MIN_FONT_SIZE_PX = 12;
+const MAX_FONT_SIZE_PX = 32;
 
 /**
  * Floating glass Themes and Settings popover for live Reading Room typography and layout controls.
@@ -88,8 +111,50 @@ export function ReaderFormattingPopover({
   formatting,
   onUpdateFormatting,
   onResetFormatting,
+  customReaderThemeName = null,
+  onClearCustomReaderTheme,
 }: ReaderFormattingPopoverProps) {
-  const fontFamilyId = useId();
+  const themeGroupName = useId();
+  const hasCustomTheme = Boolean(customReaderThemeName);
+  const currentFontLabel = FONT_FAMILY_LABEL[formatting.fontFamily];
+  const currentFontIndex = FONT_FAMILY_CYCLE.indexOf(formatting.fontFamily);
+
+  const cycleFont = useCallback(() => {
+    const next =
+      FONT_FAMILY_CYCLE[(currentFontIndex + 1) % FONT_FAMILY_CYCLE.length] ?? FONT_FAMILY_CYCLE[0];
+    if (next) {
+      onUpdateFormatting({ fontFamily: next });
+    }
+  }, [currentFontIndex, onUpdateFormatting]);
+
+  const adjustFontSize = (delta: -1 | 1) => {
+    const next = Math.min(
+      MAX_FONT_SIZE_PX,
+      Math.max(MIN_FONT_SIZE_PX, formatting.fontSizePx + delta),
+    );
+    if (next !== formatting.fontSizePx) {
+      onUpdateFormatting({ fontSizePx: next });
+    }
+  };
+
+  const selectSurfaceTheme = (surfaceTheme: ReaderSurfaceTheme) => {
+    onUpdateFormatting({ surfaceTheme, matchSystemTheme: false });
+    if (hasCustomTheme) {
+      onClearCustomReaderTheme?.();
+    }
+  };
+
+  const selectMatchSystemTheme = () => {
+    onUpdateFormatting({ matchSystemTheme: true });
+    if (hasCustomTheme) {
+      onClearCustomReaderTheme?.();
+    }
+  };
+
+  const clearCustomReaderTheme = () => {
+    onUpdateFormatting({ surfaceTheme: "paper", matchSystemTheme: false });
+    onClearCustomReaderTheme?.();
+  };
 
   return (
     <Popover
@@ -97,16 +162,11 @@ export function ReaderFormattingPopover({
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Themes and Settings"
-      className="absolute right-0 top-full mt-2 z-30 w-80 max-h-[32rem] overflow-y-auto flex flex-col gap-gutter-md"
+      className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-(--tq-layout-popover-max-height-md) overflow-y-auto overscroll-contain flex flex-col gap-3"
     >
-      <div className="flex items-center justify-between gap-gutter-sm pb-gutter-xs border-b border-outline-variant">
-        <Text as="h2" variant="title-md">
-          Themes &amp; Settings
-        </Text>
-      </div>
-
       <Slider
         label="Page Brightness"
+        aria-label="Page Brightness"
         min={40}
         max={100}
         step={5}
@@ -115,136 +175,217 @@ export function ReaderFormattingPopover({
         onChange={(event) => onUpdateFormatting({ brightness: Number(event.target.value) })}
       />
 
-      <Stepper
-        label="Font Size"
-        value={formatting.fontSizePx}
-        min={12}
-        max={32}
-        step={1}
-        formatValue={(value) => `${value} px`}
-        decrementLabel="Decrease Font Size (A-)"
-        incrementLabel="Increase Font Size (A+)"
-        onChange={(fontSizePx) => onUpdateFormatting({ fontSizePx })}
-      />
+      {hasCustomTheme ? (
+        <div
+          data-testid="custom-reader-theme-banner"
+          className="px-2.5 py-1.5 rounded-default bg-primary/10 border border-primary/30 flex items-center justify-between gap-2"
+        >
+          <span className="font-label text-label-md font-medium text-on-surface truncate">
+            {`Custom Reader Theme: ${customReaderThemeName}`}
+          </span>
+          <Button
+            size="unstyled"
+            variant="utility"
+            type="button"
+            onClick={clearCustomReaderTheme}
+            className="font-label text-label-md font-semibold text-primary hover:underline shrink-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Clear
+          </Button>
+        </div>
+      ) : null}
 
-      <fieldset className="flex flex-col gap-gutter-xs border-0 m-0 p-0">
-        <legend className="font-label text-label-md text-on-surface mb-1">Surface Theme</legend>
-        <div className="grid grid-cols-3 gap-gutter-sm">
+      <fieldset className="border-0 m-0 p-0">
+        <legend className="sr-only">Reader themes</legend>
+        <div role="radiogroup" aria-label="Reader themes" className="grid grid-cols-4 gap-1.5">
           {SURFACE_THEME_OPTIONS.map((option) => {
-            const isSelected = formatting.surfaceTheme === option.value;
+            const isSelected =
+              !hasCustomTheme &&
+              !formatting.matchSystemTheme &&
+              formatting.surfaceTheme === option.value;
             return (
-              <button
+              <label
                 key={option.value}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => onUpdateFormatting({ surfaceTheme: option.value })}
+                htmlFor={`reader-surface-theme-${option.value}`}
+                style={option.cardStyle}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-default border px-2 py-2",
-                  "font-label text-label-md transition-all duration-state-change ease-state-change cursor-pointer",
-                  "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                  "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border transition-colors duration-state-change cursor-pointer",
+                  "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
                   isSelected
-                    ? "border-primary ring-2 ring-primary/40 bg-surface-container-high text-on-surface"
-                    : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
-                  formatting.matchSystemTheme && "opacity-65",
+                    ? "border-2 border-primary"
+                    : "border border-outline-variant hover:border-primary/60",
                 )}
               >
-                <span
-                  aria-hidden="true"
-                  className={cn("h-3.5 w-3.5 rounded-full border shrink-0", option.swatchClass)}
+                <Input
+                  id={`reader-surface-theme-${option.value}`}
+                  type="radio"
+                  name={themeGroupName}
+                  value={option.value}
+                  checked={isSelected}
+                  aria-checked={isSelected}
+                  style={option.cardStyle}
+                  onChange={() => selectSurfaceTheme(option.value)}
+                  className="sr-only"
                 />
-                <span>{option.label}</span>
-              </button>
+                <span aria-hidden="true" className="font-body text-ui-md leading-none">
+                  Aa
+                </span>
+                <span className="font-label text-label-md font-medium">{option.label}</span>
+              </label>
             );
           })}
+          <label
+            htmlFor="reader-surface-theme-match-system"
+            className={cn(
+              "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border bg-surface-container-low transition-colors duration-state-change cursor-pointer",
+              "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
+              !hasCustomTheme && formatting.matchSystemTheme
+                ? "border-2 border-primary"
+                : "border border-outline-variant hover:border-primary/60",
+            )}
+          >
+            <Input
+              id="reader-surface-theme-match-system"
+              type="radio"
+              name={themeGroupName}
+              value="match-system"
+              checked={!hasCustomTheme && formatting.matchSystemTheme}
+              aria-checked={!hasCustomTheme && formatting.matchSystemTheme}
+              onChange={selectMatchSystemTheme}
+              className="sr-only"
+            />
+            <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
+            <span className="font-label text-label-md font-medium whitespace-nowrap">System</span>
+          </label>
         </div>
       </fieldset>
 
-      <Field>
-        <FieldLabel htmlFor={fontFamilyId}>Font Family</FieldLabel>
-        <Select
-          id={fontFamilyId}
-          value={formatting.fontFamily}
-          onChange={(event) =>
-            onUpdateFormatting({ fontFamily: event.target.value as ReaderFontFamily })
-          }
-        >
-          {FONT_FAMILY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <Card
+        as="div"
+        variant="nested"
+        className="shrink-0 p-0 bg-surface-container-lowest/90 divide-y divide-outline-variant/50 overflow-hidden"
+      >
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <Text as="span" variant="label-md" className="font-ui text-ui-md font-normal">
+            Font
+          </Text>
+          <Button
+            variant="utility"
+            size="sm"
+            className="px-2 py-0.5 gap-1 text-on-surface-variant"
+            aria-label={`Font: ${currentFontLabel}`}
+            onClick={cycleFont}
+          >
+            <span>{currentFontLabel}</span>
+            <Icon icon={ChevronDown} size="xs" />
+          </Button>
+        </div>
 
-      <div className="flex items-center justify-between gap-gutter-sm">
-        <Text as="span" variant="label-md">
-          Font Weight
-        </Text>
-        <SegmentedControl
-          aria-label="Font Weight"
-          size="sm"
-          value={formatting.fontWeight}
-          onChange={(fontWeight) => onUpdateFormatting({ fontWeight })}
-          options={FONT_WEIGHT_OPTIONS}
-        />
-      </div>
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <Text as="span" variant="label-md" className="font-ui text-ui-md font-normal shrink-0">
+            Text Size
+          </Text>
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-mono-sm tabular-nums text-primary">
+              {formatting.fontSizePx} px
+            </span>
+            <div className="grid grid-cols-2 p-0.5 rounded-default bg-surface-container">
+              <Button
+                variant="utility"
+                size="sm"
+                aria-label="Decrease font size (A-)"
+                title="Smaller text"
+                disabled={formatting.fontSizePx <= MIN_FONT_SIZE_PX}
+                onClick={() => adjustFontSize(-1)}
+                className="w-7 h-6 px-0 py-0 rounded-sm"
+              >
+                <span className="font-body text-label-sm font-medium">A</span>
+              </Button>
+              <Button
+                variant="utility"
+                size="sm"
+                aria-label="Increase font size (A+)"
+                title="Larger text"
+                disabled={formatting.fontSizePx >= MAX_FONT_SIZE_PX}
+                onClick={() => adjustFontSize(1)}
+                className="w-7 h-6 px-0 py-0 rounded-sm"
+              >
+                <span className="font-body text-ui-md font-medium">A</span>
+              </Button>
+            </div>
+          </div>
+        </div>
 
-      <Slider
-        label="Line Spacing"
-        min={1.35}
-        max={2.1}
-        step={0.05}
-        value={formatting.lineHeight}
-        displayValue={formatting.lineHeight.toFixed(2)}
-        onChange={(event) => onUpdateFormatting({ lineHeight: Number(event.target.value) })}
-      />
+        <div className="px-3 py-2 flex justify-end">
+          <div
+            data-testid="line-spacing-slider-row"
+            className="max-w-(--tq-layout-popover-formatting-slider-width) w-full min-w-0"
+          >
+            <Slider
+              label="Line Spacing"
+              min={1.35}
+              max={2.1}
+              step={0.05}
+              value={formatting.lineHeight}
+              displayValue={formatting.lineHeight.toFixed(2)}
+              onChange={(event) => onUpdateFormatting({ lineHeight: Number(event.target.value) })}
+            />
+          </div>
+        </div>
 
-      <Slider
-        label="Paragraph Spacing"
-        min={8}
-        max={36}
-        step={1}
-        value={formatting.paragraphSpacingPx}
-        displayValue={`${formatting.paragraphSpacingPx} px`}
-        onChange={(event) => onUpdateFormatting({ paragraphSpacingPx: Number(event.target.value) })}
-      />
-
-      <div className="flex items-center justify-between gap-gutter-sm">
-        <Text as="span" variant="label-md">
-          Margins
-        </Text>
-        <SegmentedControl
-          aria-label="Margins"
-          size="sm"
-          value={formatting.margins}
-          onChange={(margins) => onUpdateFormatting({ margins })}
-          options={MARGIN_OPTIONS}
-        />
-      </div>
-
-      <Slider
-        label="Column Gap"
-        min={32}
-        max={96}
-        step={8}
-        value={formatting.columnGapPx}
-        displayValue={`${formatting.columnGapPx} px`}
-        onChange={(event) => onUpdateFormatting({ columnGapPx: Number(event.target.value) })}
-      />
-
-      <div className="flex flex-col gap-gutter-sm pt-gutter-xs border-t border-outline-variant">
-        {BOOLEAN_TOGGLE_OPTIONS.map(([key, label]) => (
-          <Switch
-            key={key}
-            label={label}
-            checked={formatting[key]}
-            onCheckedChange={(checked) => onUpdateFormatting({ [key]: checked })}
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <Text as="span" variant="label-md" className="font-ui text-ui-md font-normal">
+            Margins
+          </Text>
+          <SegmentedControl
+            aria-label="Margins"
+            size="sm"
+            value={formatting.margins}
+            onChange={(margins) => onUpdateFormatting({ margins })}
+            options={MARGIN_OPTIONS.map((option) => ({
+              value: option.value,
+              label: <Icon icon={option.icon} size="xs" />,
+              "aria-label": option.ariaLabel,
+            }))}
           />
-        ))}
-      </div>
+        </div>
 
-      <div className="pt-gutter-xs border-t border-outline-variant flex justify-end">
-        <Button variant="tertiary" size="sm" onClick={onResetFormatting}>
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          <Text as="span" variant="label-md" className="font-ui text-ui-md font-normal">
+            Alignment
+          </Text>
+          <SegmentedControl
+            aria-label="Alignment"
+            size="sm"
+            value={formatting.alignment}
+            onChange={(alignment) => onUpdateFormatting({ alignment })}
+            options={ALIGNMENT_OPTIONS.map((option) => ({
+              value: option.value,
+              label: <Icon icon={option.icon} size="xs" />,
+              "aria-label": option.ariaLabel,
+            }))}
+          />
+        </div>
+
+        <div className="px-3 py-2">
+          <Switch
+            label="Page Numbers"
+            checked={formatting.showPageNumbers}
+            onCheckedChange={(checked) => onUpdateFormatting({ showPageNumbers: checked })}
+          />
+        </div>
+
+        <div className="px-3 py-2">
+          <Switch
+            label="Zen Mode"
+            checked={formatting.zenMode}
+            onCheckedChange={(checked) => onUpdateFormatting({ zenMode: checked })}
+          />
+        </div>
+      </Card>
+
+      <div className="flex items-center justify-center">
+        <Button variant="utility" size="sm" onClick={onResetFormatting}>
           Reset to Defaults
         </Button>
       </div>

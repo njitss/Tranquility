@@ -21,7 +21,26 @@ const TOKEN_FILES = [
   "spacing.tokens.json",
   "radii.tokens.json",
   "motion.tokens.json",
+  "fab.tokens.json",
+  "layout.tokens.json",
+  "voice-orb.tokens.json",
 ];
+
+function flattenLayoutTokens(group, prefix = []) {
+  const entries = [];
+  for (const [key, node] of Object.entries(group)) {
+    if (key.startsWith("$")) {
+      continue;
+    }
+    const path = [...prefix, key];
+    if (isPlainObject(node) && "value" in node && "type" in node) {
+      entries.push({ key: path.join("-"), value: node.value, type: node.type });
+    } else if (isPlainObject(node)) {
+      entries.push(...flattenLayoutTokens(node, path));
+    }
+  }
+  return entries;
+}
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -194,6 +213,16 @@ function buildPrimitivesCss(resolved) {
     lines.push(`  --tq-radius-${name}: ${token.value};`);
   }
 
+  lines.push("", "  /* Shared FAB Pill Geometry */");
+  for (const [name, token] of Object.entries(resolved.fab)) {
+    lines.push(`  --tq-fab-${name}: ${token.value};`);
+  }
+
+  lines.push("", "  /* Shared Responsive Layout & Geometry */");
+  for (const token of flattenLayoutTokens(resolved.layout)) {
+    lines.push(`  --tq-layout-${token.key}: ${token.value};`);
+  }
+
   lines.push("", "  /* Damped Motion Timings */");
   for (const [name, motionToken] of Object.entries(resolved.motion)) {
     lines.push(`  --tq-duration-${name}: ${motionToken.duration.value};`);
@@ -230,13 +259,13 @@ function buildThemesCss(resolved) {
 
   const lines = [BANNER, ""];
 
-  lines.push(":root,", '[data-theme="light"] {', "  color-scheme: light;");
+  lines.push(":root,", '[data-theme="light"],', ".light {", "  color-scheme: light;");
   for (const [key, token] of Object.entries(resolved.semantic.light)) {
     lines.push(`  --tq-${key}: ${token.value};`);
   }
   lines.push("}", "");
 
-  lines.push('[data-theme="dark"] {', "  color-scheme: dark;");
+  lines.push('[data-theme="dark"],', ".dark {", "  color-scheme: dark;");
   for (const [key, token] of Object.entries(resolved.semantic.dark)) {
     lines.push(`  --tq-${key}: ${token.value};`);
   }
@@ -244,7 +273,7 @@ function buildThemesCss(resolved) {
 
   lines.push(
     "@media (prefers-color-scheme: dark) {",
-    '  :root:not([data-theme="light"]) {',
+    '  :root:not([data-theme="light"]):not(.light) {',
     "    color-scheme: dark;",
   );
   for (const [key, token] of Object.entries(resolved.semantic.dark)) {
@@ -274,6 +303,9 @@ function buildTailwindThemeCss(resolved) {
 
   lines.push("", "  /* Elevation Shadows */");
   lines.push("  --shadow-ambient: var(--tq-shadow-ambient);");
+  lines.push("  --shadow-glass: var(--tq-glass-shadow);");
+  lines.push("  --shadow-card: var(--tq-card-shadow);");
+  lines.push("  --shadow-control: var(--tq-control-shadow);");
 
   lines.push("", "  /* Font Families */");
   lines.push("  --font-display: var(--tq-font-serif);");
@@ -296,6 +328,11 @@ function buildTailwindThemeCss(resolved) {
   lines.push("", "  /* Spacing Scale */");
   for (const name of Object.keys(resolved.spacing)) {
     lines.push(`  --spacing-${name}: var(--tq-space-${name});`);
+  }
+
+  lines.push("", "  /* Responsive Layout & Geometry Utilities */");
+  for (const token of flattenLayoutTokens(resolved.layout)) {
+    lines.push(`  --spacing-layout-${token.key}: var(--tq-layout-${token.key});`);
   }
 
   lines.push("", "  /* Squircle & Pill Radii */");
@@ -322,6 +359,9 @@ function buildTokensTs(resolved) {
     spacing: unwrapValues(resolved.spacing),
     radii: unwrapValues(resolved.radii),
     motion: unwrapValues(resolved.motion),
+    fab: unwrapValues(resolved.fab),
+    layout: unwrapValues(resolved.layout),
+    voiceOrb: unwrapValues(resolved.voiceOrb),
   };
 
   return `${TS_BANNER}\n\nexport const tokens = ${JSON.stringify(payload, null, 2)} as const;\n\nexport type TranquilityTokens = typeof tokens;\n`;
@@ -340,6 +380,9 @@ function syncOutputs(checkOnly) {
     spacing: resolveGroup(tree, "spacing"),
     radii: resolveGroup(tree, "radii"),
     motion: resolveGroup(tree, "motion"),
+    fab: resolveGroup(tree, "fab"),
+    layout: resolveGroup(tree, "layout"),
+    voiceOrb: resolveGroup(tree, "voiceOrb"),
   };
 
   const outputs = [
