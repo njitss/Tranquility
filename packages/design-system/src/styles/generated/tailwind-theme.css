@@ -249,6 +249,13 @@
   --spacing-layout-dialog-highlight-color-name-min-width: var(--tq-layout-dialog-highlight-color-name-min-width);
   --spacing-layout-highlight-palette-swatch-size: var(--tq-layout-highlight-palette-swatch-size);
   --spacing-layout-highlight-palette-max-height: var(--tq-layout-highlight-palette-max-height);
+  --spacing-layout-icon-picker-grid-columns: var(--tq-layout-icon-picker-grid-columns);
+  --spacing-layout-icon-picker-emoji-columns: var(--tq-layout-icon-picker-emoji-columns);
+  --spacing-layout-icon-picker-grid-gap: var(--tq-layout-icon-picker-grid-gap);
+  --spacing-layout-icon-picker-lucide-row-height: var(--tq-layout-icon-picker-lucide-row-height);
+  --spacing-layout-icon-picker-lucide-viewport-height: var(--tq-layout-icon-picker-lucide-viewport-height);
+  --spacing-layout-icon-picker-emoji-row-height: var(--tq-layout-icon-picker-emoji-row-height);
+  --spacing-layout-icon-picker-emoji-viewport-height: var(--tq-layout-icon-picker-emoji-viewport-height);
   --spacing-layout-icon-xs: var(--tq-layout-icon-xs);
   --spacing-layout-icon-sm: var(--tq-layout-icon-sm);
   --spacing-layout-icon-md: var(--tq-layout-icon-md);

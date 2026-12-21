@@ -273,6 +273,41 @@ describe("SqliteLibraryRepository", () => {
     expect(reloaded.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
   });
 
+  it("loads legacy plain-text emoji Collection icons as unset", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    const created = await repo.createCollection({ name: "Legacy Text Icon" });
+    repo.close();
+
+    const db = new Database(join(userDataDir, "library.db"));
+    try {
+      db.prepare("UPDATE collections SET icon_json = ? WHERE id = ?").run(
+        JSON.stringify({ kind: "emoji", emoji: "a" }),
+        created.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const reopened = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(reopened);
+    expect(
+      (await reopened.listCollections()).find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+    expect(
+      reopened.exportSyncRecords().collections.find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+  });
+
   it("persists Highlight palette CRUD, delete/reassign rollback, last-entry guard, and orphan reads", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);

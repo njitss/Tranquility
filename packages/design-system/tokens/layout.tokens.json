@@ -255,6 +255,31 @@
         "$value": "min(10rem, 30vh)"
       }
     },
+    "icon-picker": {
+      "grid-columns": {
+        "$type": "number",
+        "$value": 6
+      },
+      "emoji-columns": {
+        "$type": "number",
+        "$value": 8
+      },
+      "grid-gap": {
+        "$value": "0.375rem"
+      },
+      "lucide-row-height": {
+        "$value": "2.5rem"
+      },
+      "lucide-viewport-height": {
+        "$value": "16rem"
+      },
+      "emoji-row-height": {
+        "$value": "2.25rem"
+      },
+      "emoji-viewport-height": {
+        "$value": "13rem"
+      }
+    },
     "icon": {
       "xs": {
         "$value": "0.875rem"

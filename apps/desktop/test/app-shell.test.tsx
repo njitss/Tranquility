@@ -529,12 +529,39 @@ describe("AppShell", () => {
       const dialog = await screen.findByRole("dialog", {
         name: "Change Collection icon Field Notes",
       });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Next icon page" }));
-      expect(within(dialog).getByText(/Page 2 of/)).toBeInTheDocument();
+      const lucideGrid = within(dialog).getByRole("group", { name: "Lucide icons" });
+      expect(
+        within(dialog).queryByRole("button", { name: "Next icon page" }),
+      ).not.toBeInTheDocument();
+      expect(within(lucideGrid).getAllByRole("button").length).toBeLessThan(100);
+      expect(
+        within(lucideGrid).queryByRole("button", { name: "Select Lucide icon zap" }),
+      ).not.toBeInTheDocument();
+      fireEvent.scroll(lucideGrid, { target: { scrollTop: 1_000_000 } });
+      expect(
+        await within(lucideGrid).findByRole("button", { name: "Select Lucide icon zap" }),
+      ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Lucide" }));
+      expect(
+        within(dialog).getByRole("button", { name: "Select Lucide icon a-arrow-down" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select Lucide icon zap" }),
+      ).not.toBeInTheDocument();
+      const remountedLucideGrid = within(dialog).getByRole("group", { name: "Lucide icons" });
+      remountedLucideGrid.focus();
+      fireEvent.keyDown(remountedLucideGrid, { key: "End" });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select Lucide icon zap" }),
+      ).toBeInTheDocument();
+      fireEvent.keyDown(remountedLucideGrid, { key: "Home" });
+      expect(
+        within(dialog).getByRole("button", { name: "Select Lucide icon a-arrow-down" }),
+      ).toBeInTheDocument();
       fireEvent.change(within(dialog).getByRole("textbox", { name: "Search Lucide icons" }), {
         target: { value: "star" },
       });
-      expect(within(dialog).getByText(/Page 1 of 1/)).toBeInTheDocument();
       fireEvent.click(
         await within(dialog).findByRole("button", { name: "Select Lucide icon star" }),
       );
@@ -811,6 +838,21 @@ describe("AppShell", () => {
         within(dialog).queryByRole("textbox", { name: "Lucide icon hex color" }),
       ).not.toBeInTheDocument();
       expect(within(dialog).queryByLabelText("Lucide icon color picker")).not.toBeInTheDocument();
+      const emojiSearch = within(dialog).getByRole("textbox", { name: "Search emoji" });
+      fireEvent.change(emojiSearch, { target: { value: "coffee" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji ☕" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Nature" }));
+      expect(within(dialog).getByRole("button", { name: "Select emoji 🌿" })).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "All" }));
       fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
       expect(within(dialog).getByRole("textbox", { name: "Custom emoji" })).toHaveValue("📚");
       expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
@@ -899,17 +941,27 @@ describe("AppShell", () => {
       const emojiInput = within(dialog).getByRole("textbox", { name: "Custom emoji" });
       const preview = within(dialog).getByRole("img", { name: "Collection icon preview" });
 
-      fireEvent.change(emojiInput, { target: { value: "abc" } });
+      fireEvent.change(emojiInput, { target: { value: "a" } });
+      expect(emojiInput).toHaveValue("");
       expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+      fireEvent.change(emojiInput, { target: { value: "abc" } });
+      expect(emojiInput).toHaveValue("");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       fireEvent.change(emojiInput, { target: { value: "📚📖" } });
+      expect(emojiInput).toHaveValue("");
       expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
       expect((await repository.listCollections())[0]?.icon).toBeNull();
 
       fireEvent.change(emojiInput, { target: { value: "🦊" } });
+      expect(emojiInput).toHaveValue("🦊");
       expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
       expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("🦊");
+      fireEvent.change(emojiInput, { target: { value: "🦊x" } });
+      expect(emojiInput).toHaveValue("🦊");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeEnabled();
       fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
       await vi.waitFor(() => {
         expect(
