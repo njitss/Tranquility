@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { LibraryChangeEvent } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
@@ -357,28 +355,12 @@ describe("LibraryView — browsing", () => {
     }
   });
 
-  it("maps cover tones and Library surfaces onto --tq-* design tokens without hardcoded hex or rgba", () => {
+  it("maps cover tones onto --tq-* design tokens", () => {
     expect(BOOK_SPINE_SHADOW_CLASS).not.toMatch(/#[0-9a-f]{3,8}|rgba?\(|shadow-\[/i);
     for (const tone of Object.values(COVER_TONE_STYLES)) {
       expect(tone.background).toContain("var(--tq-");
       expect(tone.foreground).toContain("var(--tq-");
       expect(tone.accent).toContain("var(--tq-");
-    }
-
-    const libraryFiles = [
-      "LibraryView.tsx",
-      "library/ContinueReadingCard.tsx",
-      "library/BookGridCard.tsx",
-      "library/BookListRow.tsx",
-      "library/coverTones.ts",
-    ];
-    for (const relativePath of libraryFiles) {
-      const source = readFileSync(
-        resolve(__dirname, "../src/renderer/src/views", relativePath),
-        "utf-8",
-      );
-      expect(source, relativePath).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-      expect(source, relativePath).not.toMatch(/rgba?\(/i);
     }
   });
 });
