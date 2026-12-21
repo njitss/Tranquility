@@ -124,6 +124,12 @@ describe("ReadingRoomReadAloudController — sections", () => {
     expect(tts.speakCalls).toHaveLength(2);
     expect(tts.speakCalls[1]?.text).toBe("Start of chapter two.");
     expect(tts.speakCalls[1]?.policy).toBe("interrupt");
+    expect(reader.goToCalls).toEqual([1, 2]);
+    expect(reader.highlighted.at(-1)).toMatchObject({
+      sectionIndex: 2,
+      text: "Start of chapter two.",
+      isLive: true,
+    });
 
     // Chapter 2 finishes -> end of book -> stops cleanly, clears highlight, persists progress
     controller.handleOverlayState(

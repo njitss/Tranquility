@@ -54,8 +54,13 @@ export function createFakeReaderPort(
   const docs = sections.map((s) => makeDoc(s.html, s.lang ?? bookLang));
   let currentIndex = 0;
   const visibleRanges = new Map<number, Range | null>();
-  const highlighted: Array<{ sectionIndex: number; text: string | null }> = [];
-  const scrolled: Array<{ sectionIndex: number; text: string; cfi?: EpubCfi }> = [];
+  const highlighted: Array<{ sectionIndex: number; text: string | null; isLive: boolean }> = [];
+  const scrolled: Array<{
+    sectionIndex: number;
+    text: string;
+    cfi?: EpubCfi;
+    isLive: boolean;
+  }> = [];
   const persistedCfis: EpubCfi[] = [];
 
   const port: ReadAloudReaderPort = {
@@ -76,14 +81,23 @@ export function createFakeReaderPort(
     getBookLanguage: () => bookLang,
     getCfiForRange: (sectionIndex, range) => cfiForText(sectionIndex, range.toString().trim()),
     setTransientHighlight: (sectionIndex, range) => {
-      highlighted.push({ sectionIndex, text: range ? range.toString().trim() : null });
+      highlighted.push({
+        sectionIndex,
+        text: range ? range.toString().trim() : null,
+        isLive: Boolean(range && range.startContainer.ownerDocument === docs[sectionIndex]),
+      });
     },
     clearTransientHighlight: () => {
-      highlighted.push({ sectionIndex: -1, text: null });
+      highlighted.push({ sectionIndex: -1, text: null, isLive: false });
     },
     scrollToRange: async (sectionIndex, range, cfi) => {
       currentIndex = sectionIndex;
-      scrolled.push({ sectionIndex, text: range.toString().trim(), cfi });
+      scrolled.push({
+        sectionIndex,
+        text: range.toString().trim(),
+        cfi,
+        isLive: range.startContainer.ownerDocument === docs[sectionIndex],
+      });
     },
     goToSection: async (sectionIndex) => {
       const doc = docs[sectionIndex];
@@ -98,11 +112,15 @@ export function createFakeReaderPort(
       };
     },
     loadSectionDocument: async (sectionIndex) => {
-      const doc = docs[sectionIndex];
-      if (!doc) {
+      const source = sections[sectionIndex];
+      if (!source) {
         return null;
       }
-      return { doc, language: doc.documentElement.lang || bookLang };
+      const detached = makeDoc(source.html, source.lang ?? bookLang);
+      return {
+        doc: detached,
+        language: detached.documentElement.lang || bookLang,
+      };
     },
     persistProgress: (cfi) => {
       persistedCfis.push(cfi);

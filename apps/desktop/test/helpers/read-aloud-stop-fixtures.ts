@@ -198,11 +198,11 @@ export function createFakeReaderPort(sections: Array<{ html: string }>) {
       return { index: sectionIndex, doc, language: "en" };
     },
     loadSectionDocument: async (sectionIndex) => {
-      const doc = docs[sectionIndex];
-      if (!doc) {
+      const section = sections[sectionIndex];
+      if (!section) {
         return null;
       }
-      return { doc, language: "en" };
+      return { doc: makeDoc(section.html), language: "en" };
     },
     persistProgress: (cfi) => {
       persistedCfis.push(cfi);
