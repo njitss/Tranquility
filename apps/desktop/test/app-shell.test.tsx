@@ -850,11 +850,21 @@ describe("AppShell", () => {
       ).not.toBeInTheDocument();
       fireEvent.change(emojiSearch, { target: { value: "" } });
       fireEvent.click(within(dialog).getByRole("button", { name: "Nature" }));
-      expect(within(dialog).getByRole("button", { name: "Select emoji 🌿" })).toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "books" } });
+      expect(within(dialog).getByText(/No emoji match/)).toBeInTheDocument();
       expect(
         within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
       ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "herb" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🌿" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
       fireEvent.click(within(dialog).getByRole("button", { name: "All" }));
+      fireEvent.change(emojiSearch, { target: { value: "books" } });
       fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
       expect(within(dialog).getByRole("textbox", { name: "Custom emoji" })).toHaveValue("📚");
       expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
@@ -918,6 +928,77 @@ describe("AppShell", () => {
       await vi.waitFor(() => {
         expect(rowElement.querySelector('[data-collection-icon="emoji"]')).toBeNull();
       });
+    } finally {
+      restore();
+    }
+  });
+
+  it("searches and virtualizes the full Unicode emoji catalog", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      const emojiGrid = within(dialog).getByRole("group", { name: "Emoji icons" });
+      expect(within(emojiGrid).getAllByRole("button").length).toBeLessThan(200);
+      const emojiSearch = within(dialog).getByRole("textbox", { name: "Search emoji" });
+
+      emojiGrid.focus();
+      fireEvent.keyDown(emojiGrid, { key: "End" });
+      expect(
+        await within(emojiGrid).findByRole("button", {
+          name: "Select emoji 🏴󠁧󠁢󠁷󠁬󠁳󠁿",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.keyDown(emojiGrid, { key: "Home" });
+      expect(
+        await within(emojiGrid).findByRole("button", { name: "Select emoji 📚" }),
+      ).toBeInTheDocument();
+      fireEvent.scroll(emojiGrid, { target: { scrollTop: 1_000_000 } });
+      expect(
+        await within(emojiGrid).findByRole("button", {
+          name: "Select emoji 🏴󠁧󠁢󠁷󠁬󠁳󠁿",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 😀" }),
+      ).not.toBeInTheDocument();
+      expect(within(emojiGrid).getAllByRole("button").length).toBeLessThan(200);
+
+      fireEvent.change(emojiSearch, { target: { value: "fox" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🦊" }),
+      ).toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "coffee" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji ☕" }),
+      ).toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Flags" }));
+      expect(
+        await within(emojiGrid).findByRole("button", { name: "Select emoji 🏁" }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 😀" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "Japan" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🇯🇵" }),
+      ).toBeInTheDocument();
     } finally {
       restore();
     }
