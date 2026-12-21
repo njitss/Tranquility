@@ -1,5 +1,5 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync } from "node:fs";
+
 import { join } from "node:path";
 import {
   PRONUNCIATION_ERROR_COPY,
@@ -9,45 +9,20 @@ import {
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
-import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+
 import { CURRENT_SCHEMA_VERSION } from "../src/main/core/sqlite-migrations.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
 import { createLegacyLibraryDatabase, insertLegacyBook } from "./helpers/legacy-library-fixture.js";
-import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
+import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
 describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", () => {
-  const tempDirs: string[] = [];
-  const openRepos: SqliteLibraryRepository[] = [];
+  const { createTempDir, openRepository, cleanup } = createSqliteRepositoryHarness(
+    "tranquility-pronunciation-",
+  );
 
-  const createTempDir = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), "tranquility-pronunciation-"));
-    tempDirs.push(dir);
-    return dir;
-  };
-
-  const openRepo = async (userDataDir = createTempDir()) => {
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore: new BookBlobStore(userDataDir),
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
-    return { repo, userDataDir };
-  };
-
-  afterEach(() => {
-    while (openRepos.length > 0) {
-      openRepos.pop()?.close();
-    }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop();
-      if (dir) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
+  afterEach(cleanup);
 
   it("migrates a v1 Library to the current schema with a verified pre-migration backup and pronunciation table/indexes", async () => {
     const userDataDir = createTempDir();
@@ -60,7 +35,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       },
     });
 
-    const { repo } = await openRepo(userDataDir);
+    const { repo } = await openRepository({ userDataDir });
     expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
 
     const backups = readdirSync(join(userDataDir, "backups"));
@@ -151,7 +126,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       },
     });
 
-    const { repo } = await openRepo(userDataDir);
+    const { repo } = await openRepository({ userDataDir });
     expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
     expect(
       (await repo.listCollections()).map((collection) => ({
@@ -260,7 +235,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       },
     });
 
-    const { repo } = await openRepo(userDataDir);
+    const { repo } = await openRepository({ userDataDir });
     expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
     expect(await repo.listHighlightPalette()).toEqual([
       {
@@ -326,7 +301,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("creates, lists, edits, renames with tombstones, deletes, and revives deterministic global entries", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
 
     const created = await repo.createPronunciationEntry({
       phrase: "  Siobhan ",
@@ -416,7 +391,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("rejects invalid rows, never silently truncates at 2,000 entries, and enforces limit", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
     await expect(
       repo.createPronunciationEntry({ phrase: "bad.", respelling: "ok" }),
     ).rejects.toThrow();
@@ -473,7 +448,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
 
   it("exports and merges sync records with tombstones while keeping seed-book overrides local", async () => {
     expect(SYNC_ENTITY_NAMES).toContain("pronunciationEntries");
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
     const created = await repo.createPronunciationEntry({
       phrase: "Siobhan",
       respelling: "Shiv-awn",
@@ -569,7 +544,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("rejects sync merges with over-cap active global entries instead of silently truncating", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
     const rawDb = new Database(join(userDataDir, "library.db"));
     try {
       const insert = rawDb.prepare(`
@@ -646,7 +621,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("deduplicates conflicting remote pronunciation entries deterministically during sync merge", async () => {
-    const { repo } = await openRepo();
+    const { repo } = await openRepository();
     const id = pronunciationEntryId(null, "Oneiric");
     const older = {
       id,
@@ -699,7 +674,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("supports per-book scopes with deterministic IDs, override coexistence, key-edit tombstones, cascade, orphans, and seed exclusion", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
 
     const global = await repo.createPronunciationEntry({
       phrase: "Siobhan",
@@ -837,7 +812,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("supports per-book list/create/update/delete through the shared RPC and preload seams", async () => {
-    const { repo } = await openRepo();
+    const { repo } = await openRepository();
     const events: Array<{ kind: string; bookId?: string }> = [];
     const libraryCall = async (request: unknown) =>
       dispatchLibraryRpc(repo, request, (event) => events.push(event));
@@ -879,7 +854,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
   });
 
   it("exposes only clean CRUD RPC/preload seams without raw sync metadata", async () => {
-    const { repo } = await openRepo();
+    const { repo } = await openRepository();
     const events: Array<{ kind: string }> = [];
     const libraryCall = async (request: unknown) =>
       dispatchLibraryRpc(repo, request, (event) => events.push(event));

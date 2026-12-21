@@ -1,54 +1,25 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync } from "node:fs";
+
 import { join } from "node:path";
 import { LibraryRpcRequestSchema } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
-import {
-  CURRENT_SCHEMA_VERSION,
-  SqliteLibraryRepository,
-} from "../src/main/core/sqlite-library-repository.js";
+import { CURRENT_SCHEMA_VERSION } from "../src/main/core/sqlite-library-repository.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
 import {
   createFrozenV4LibraryDatabase,
   createLegacyLibraryDatabase,
   insertLegacyBook,
 } from "./helpers/legacy-library-fixture.js";
-import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
+import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
 describe("Narration Settings SQLite migration, repository, and IPC seams", () => {
-  const tempDirs: string[] = [];
-  const openRepos: SqliteLibraryRepository[] = [];
+  const { createTempDir, openRepository, forgetRepository, cleanup } =
+    createSqliteRepositoryHarness("tranquility-narration-settings-");
 
-  const createTempDir = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), "tranquility-narration-settings-"));
-    tempDirs.push(dir);
-    return dir;
-  };
-
-  afterEach(() => {
-    while (openRepos.length > 0) {
-      openRepos.pop()?.close();
-    }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop();
-      if (dir) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
-
-  const openRepo = async (userDataDir = createTempDir()) => {
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore: new BookBlobStore(userDataDir),
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
-    return { repo, userDataDir };
-  };
+  afterEach(cleanup);
 
   it("appends the narration_settings migration with verified backup for frozen v1 libraries and preserves data", async () => {
     const userDataDir = createTempDir();
@@ -62,12 +33,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
       },
     });
 
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore: new BookBlobStore(userDataDir),
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir });
 
     expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-v1-book"]);
 
@@ -169,12 +135,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
       },
     });
 
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore: new BookBlobStore(userDataDir),
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir });
 
     expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-v4-book"]);
     expect(await repo.listPronunciationEntries()).toEqual([
@@ -257,7 +218,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
   });
 
   it("persists per-book overrides, clears one field, resets to global, and never exposes raw sync metadata", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
     const bookId = "book-sample-1";
 
     await expect(repo.getNarrationSettings(bookId)).resolves.toBeNull();
@@ -351,7 +312,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
 
   it("persists across reopen and supports synthetic seed books locally", async () => {
     const userDataDir = createTempDir();
-    const first = await openRepo(userDataDir);
+    const first = await openRepository({ userDataDir });
     const seedBook = (await first.repo.listBooks())[0];
     expect(seedBook?.epubSha256).toBeNull();
     if (!seedBook) {
@@ -362,9 +323,9 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
       expressiveness: 0.8,
     });
     first.repo.close();
-    openRepos.splice(openRepos.indexOf(first.repo), 1);
+    forgetRepository(first.repo);
 
-    const second = await openRepo(userDataDir);
+    const second = await openRepository({ userDataDir });
     expect(await second.repo.getNarrationSettings(seedBook.id)).toEqual({
       id: seedBook.id,
       bookId: seedBook.id,
@@ -378,7 +339,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
 
   it("initializes the monotonic clock from narration_settings timestamps on reopen", async () => {
     const userDataDir = createTempDir();
-    const first = await openRepo(userDataDir);
+    const first = await openRepository({ userDataDir });
     const bookId = "book-sample-1";
     await first.repo.updateNarrationSettings(bookId, { speed: 1.25 });
     const futureUpdatedAt = "2099-07-01T00:00:00.000Z";
@@ -391,9 +352,9 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
       raw.close();
     }
     first.repo.close();
-    openRepos.splice(openRepos.indexOf(first.repo), 1);
+    forgetRepository(first.repo);
 
-    const second = await openRepo(userDataDir);
+    const second = await openRepository({ userDataDir });
     await second.repo.updateNarrationSettings(bookId, { voiceId: "alba-en" });
     const inspect = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
@@ -408,7 +369,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
   });
 
   it("cascades local tombstones on book deletion and hides missing/deleted-book orphans until the parent is active", async () => {
-    const { repo, userDataDir } = await openRepo();
+    const { repo, userDataDir } = await openRepository();
     const bookId = "book-sample-1";
     await repo.updateNarrationSettings(bookId, { voiceId: "custom-voice", speed: 1.25 });
     await repo.removeBook(bookId);
@@ -497,7 +458,7 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
   });
 
   it("dispatches narration RPC methods over the IPC LibraryRepository adapter and emits narration changes", async () => {
-    const { repo: hostRepo } = await openRepo();
+    const { repo: hostRepo } = await openRepository();
     const emitted: unknown[] = [];
     const libraryCall = vi.fn((request: unknown) =>
       dispatchLibraryRpc(hostRepo, request, (event) => {
