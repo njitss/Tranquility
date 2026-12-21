@@ -6,6 +6,7 @@ import {
   type BookSearchReaderPort,
   type BookSearchState,
   SEARCH_MATCH_CAP,
+  normalizeSearchQuery,
   runBookSearch,
 } from "../src/renderer/src/views/reading-room/book-search.js";
 
@@ -323,5 +324,62 @@ describe("book-search", () => {
     expect(result?.matches).toHaveLength(200);
     expect(result?.truncated).toBe(true);
     expect(loadCalls).toEqual([0]);
+  });
+
+  it("normalizes malformed locales, format controls, and invalid-locale section languages safely", async () => {
+    expect(normalizeSearchQuery("  Well\u200b-known   terms  ", "not_a_locale")).toBe(
+      "well-known terms",
+    );
+    const { port } = createFakeReaderPort([
+      { html: "<p>Well-known terms</p>", lang: "invalid_locale" },
+    ]);
+    const result = await search(port, "  Well\u200b-known terms ");
+    expect(result?.status).toBe("complete");
+    expect(result?.matches).toHaveLength(1);
+    expect(result?.matches[0]?.text).toBe("Well-known terms");
+  });
+
+  it("records metadata, CFI conversion, and unloaded-document failures while honoring pre-aborted searches", async () => {
+    let loadCount = 0;
+    const port: BookSearchReaderPort = {
+      getSectionCount: () => 3,
+      getSectionInfo: () => {
+        throw new Error("metadata failed");
+      },
+      loadSectionDocument: async () => {
+        loadCount += 1;
+        return { doc: makeDoc("<p>alpha</p>"), language: "en" };
+      },
+      getCfiForRange: (sectionIndex, range) => {
+        if (sectionIndex === 0) {
+          throw "raw failure";
+        }
+        if (sectionIndex === 1) {
+          return "not-a-cfi";
+        }
+        return `epubcfi(/6/${(sectionIndex + 1) * 2}!/4/2,/1:${range.startOffset},/1:${range.endOffset})` as EpubCfi;
+      },
+    };
+
+    const result = await search(port, "alpha");
+    expect(result?.status).toBe("complete");
+    expect(result?.matches).toHaveLength(1);
+    expect(result?.matches[0]?.sectionIndex).toBe(2);
+    expect(result?.matches[0]?.sectionHref).toBeNull();
+    expect(result?.matches[0]?.chapterId).toBeNull();
+    expect(result?.matches[0]?.chapterTitle).toBeNull();
+    expect(result?.failedSections).toEqual([
+      { sectionIndex: 0, reason: "raw failure" },
+      { sectionIndex: 1, reason: "Unable to resolve search match location." },
+    ]);
+    expect(loadCount).toBe(3);
+
+    const controller = new AbortController();
+    controller.abort();
+    const updates: BookSearchState[] = [];
+    const aborted = await search(port, "alpha", { signal: controller.signal, updates });
+    expect(aborted).toBeNull();
+    expect(updates).toHaveLength(1);
+    expect(loadCount).toBe(3);
   });
 });
