@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -694,5 +695,56 @@ describe("McpHttpServerController", () => {
     expect(transitions).toContain("starting");
     expect(transitions).toContain("running");
     expect(transitions.at(-1)).toBe("stopped");
+  });
+
+  it("replaces corrupt token state, keeps start/retry idempotent, unsubscribes listeners, and regenerates stopped tokens", async () => {
+    const dir = makeDir();
+    const tokenPath = join(dir, "mcp-server-token.json");
+    writeFileSync(tokenPath, "{not-valid-json");
+    const controller = new McpHttpServerController({
+      userDataDir: dir,
+      speechPort: createFakeSpeechPort(),
+      preferredPort: 0,
+    });
+    const listener = vi.fn();
+    const unsubscribe = controller.onStatusChanged(listener);
+    unsubscribe();
+
+    const started = await controller.start();
+    expect(started.status).toBe("running");
+    expect(listener).not.toHaveBeenCalled();
+    const persisted = JSON.parse(readFileSync(tokenPath, "utf-8")) as { token: string };
+    expect(persisted.token).toHaveLength(64);
+
+    const startedAgain = await controller.start();
+    expect(startedAgain).toEqual(started);
+    const retriedWhileRunning = await controller.retry();
+    expect(retriedWhileRunning).toEqual(started);
+
+    const stopped = await controller.stop();
+    expect(stopped.status).toBe("stopped");
+    const regenerated = await controller.regenerateToken();
+    expect(regenerated.status).toBe("stopped");
+    const regeneratedToken = JSON.parse(readFileSync(tokenPath, "utf-8")) as { token: string };
+    expect(regeneratedToken.token).toHaveLength(64);
+    expect(regeneratedToken.token).not.toBe(persisted.token);
+  });
+
+  it("reports sanitized token write failures when regenerating fails", async () => {
+    const dir = makeDir();
+    const tokenDirectory = join(dir, "token-write-target");
+    mkdirSync(tokenDirectory);
+    const controller = new McpHttpServerController({
+      userDataDir: dir,
+      speechPort: createFakeSpeechPort(),
+      preferredPort: 0,
+      tokenFilePath: tokenDirectory,
+    });
+
+    const status = await controller.regenerateToken();
+    expect(status.status).toBe("error");
+    expect(status.url).toBeNull();
+    expect(status.token).toBeNull();
+    expect(status.error).toBeTruthy();
   });
 });

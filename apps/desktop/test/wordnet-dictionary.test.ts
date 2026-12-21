@@ -104,4 +104,36 @@ describe("createWordNetDictionary", () => {
     });
     await expect(dictionary.lookup("   ")).rejects.toThrow();
   });
+
+  it("covers inflection candidate generation for unknown noun, verb, and adjective endings", async () => {
+    const dictionary = createWordNetDictionary();
+    const terms = [
+      "running",
+      "stopped",
+      "studied",
+      "carried",
+      "tried",
+      "flies",
+      "boxes",
+      "classes",
+      "happier",
+      "happiest",
+      "redder",
+      "reddest",
+      "bigger",
+      "biggest",
+      "making",
+      "taking",
+      "played",
+      "fixed",
+      "watched",
+      "well-known",
+      "don't",
+    ];
+    for (const term of terms) {
+      const result = await dictionary.lookup(term);
+      expect(result.term).toBe(term);
+      expect(["found", "not-found"]).toContain(result.status);
+    }
+  });
 });

@@ -283,4 +283,122 @@ parentPort.on("message", (request) => {
       code: "EIO",
     });
   });
+
+  it("rejects worker startup failures, ignores malformed messages, converts ArrayBuffers, and maps default worker errors", async () => {
+    const failedStart = makeClient({
+      workerFactory: () => {
+        throw new Error("boot failed");
+      },
+    });
+    await expect(failedStart.realpath("/tmp/any")).rejects.toMatchObject({
+      code: "EIO",
+      message: "Provider worker could not be started.",
+    });
+
+    const worker = new FakeWorker();
+    const fs = makeClient({ workerFactory: () => worker });
+    const readPromise = fs.readFile("/tmp/data");
+    const readRequest = worker.posted.at(-1);
+    if (!readRequest) {
+      throw new Error("Expected readFile request");
+    }
+    worker.emit("message", "not-a-response");
+    worker.emit("message", { id: 9999, ok: true });
+    worker.respond(readRequest, new ArrayBuffer(3));
+    const bytes = await readPromise;
+    expect(Array.from(bytes)).toEqual([0, 0, 0]);
+
+    const invalidRead = fs.readFile("/tmp/invalid");
+    const invalidRequest = worker.posted.at(-1);
+    if (!invalidRequest) {
+      throw new Error("Expected invalid readFile request");
+    }
+    worker.respond(invalidRequest, "not-bytes");
+    await expect(invalidRead).rejects.toMatchObject({
+      code: "EIO",
+      message: "Provider worker returned invalid file data.",
+    });
+
+    const failedStat = fs.stat("/tmp/missing");
+    const statRequest = worker.posted.at(-1);
+    if (!statRequest) {
+      throw new Error("Expected stat request");
+    }
+    worker.emit("message", {
+      id: statRequest.id,
+      ok: false,
+      error: { code: 123, message: null },
+    });
+    await expect(failedStat).rejects.toMatchObject({
+      code: "EUNKNOWN",
+      message: "Provider operation failed.",
+    });
+  });
+
+  it("recycles workers on errors, exits, and post failures while ignoring stale listeners and handling dispose idempotently", async () => {
+    class ThrowingTerminateWorker extends FakeWorker {
+      terminate(): Promise<number> {
+        throw new Error("terminate failed");
+      }
+    }
+
+    const firstWorker = new ThrowingTerminateWorker();
+    const secondWorker = new FakeWorker();
+    let factoryCalls = 0;
+    const fs = makeClient({
+      workerFactory: () => {
+        factoryCalls += 1;
+        return factoryCalls === 1 ? firstWorker : secondWorker;
+      },
+    });
+
+    const firstRequest = fs.readdir("/tmp/first");
+    firstWorker.emit("error", "worker boom");
+    await expect(firstRequest).rejects.toMatchObject({ code: "EIO", message: "worker boom" });
+
+    const secondRequest = fs.lstat("/tmp/second");
+    expect(firstWorker.posted).toHaveLength(1);
+    firstWorker.emit("message", { id: 1, ok: true, value: [] });
+    firstWorker.emit("exit", 1);
+    const secondWorkerRequest = secondWorker.posted.at(-1);
+    if (!secondWorkerRequest) {
+      throw new Error("Expected second worker request");
+    }
+    secondWorker.respond(secondWorkerRequest, STATS);
+    await expect(secondRequest).resolves.toEqual(STATS);
+
+    const exitingRequest = fs.stat("/tmp/exit");
+    secondWorker.emit("exit", 7);
+    await expect(exitingRequest).rejects.toMatchObject({
+      code: "EIO",
+      message: "Provider worker exited unexpectedly (7).",
+    });
+
+    class ThrowingPostWorker extends FakeWorker {
+      postMessage(): void {
+        throw new Error("post failed");
+      }
+    }
+    const postWorker = new ThrowingPostWorker();
+    const postClient = makeClient({ workerFactory: () => postWorker });
+    await expect(postClient.realpath("/tmp/post")).rejects.toMatchObject({
+      code: "EIO",
+      message: "post failed",
+    });
+
+    const disposeWorker = new ThrowingTerminateWorker();
+    const disposeClient = makeClient({ workerFactory: () => disposeWorker });
+    const pending = disposeClient.readdir("/tmp/pending");
+    const pendingExpectation = expect(pending).rejects.toMatchObject({
+      code: "EIO",
+      message: "Provider worker was disposed.",
+    });
+    await disposeClient.dispose();
+    await pendingExpectation;
+    await disposeClient.dispose();
+    await expect(disposeClient.stat("/tmp/after")).rejects.toMatchObject({
+      code: "EIO",
+      message: "Provider worker was disposed.",
+    });
+  });
 });
