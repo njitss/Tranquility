@@ -22,6 +22,7 @@ import {
 import { CollectionIcon as CollectionIconRenderer } from "../components/CollectionIcon.js";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookCollection } from "./library/BookCollection.js";
+import { BookDetailsModal } from "./library/BookDetailsModal.js";
 import { BookOptionsMenu } from "./library/BookOptionsMenu.js";
 import { BookSelectionBar } from "./library/BookSelectionBar.js";
 import { ChildCollectionSection } from "./library/ChildCollectionSection.js";
@@ -140,6 +141,7 @@ export function LibraryView({
     book: Book;
     point: { x: number; y: number };
   } | null>(null);
+  const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [localUndoNotice, setLocalUndoNotice] = useState<LibraryUndoNotice | null>(null);
   const undoNotice = onUndoNoticeChange ? (controlledUndoNotice ?? null) : localUndoNotice;
   const setUndoNotice = useCallback(
@@ -1106,10 +1108,24 @@ export function LibraryView({
           onUnassignBooksFromCollection={handleBulkUnassignCollection}
           onCreateCollection={handleCreateCollection}
           onUpdateBook={handleUpdateBook}
+          onEditBook={setEditingBook}
           onDeleteBooks={deleteBooks}
           contextMenuPoint={contextMenu.point}
           onContextMenuClose={() => setContextMenu(null)}
           showTrigger={false}
+        />
+      ) : null}
+
+      {editingBook ? (
+        <BookDetailsModal
+          book={editingBook}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingBook(null);
+            }
+          }}
+          onSave={handleUpdateBook}
         />
       ) : null}
 

@@ -39,6 +39,7 @@ export interface BookOptionsMenuProps {
     icon?: CollectionIcon | null,
   ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
+  onEditBook?: (book: Book) => void;
   onDeleteBooks?: (bookIds: readonly string[]) => Promise<void> | void;
   contextMenuPoint?: { x: number; y: number } | null;
   onContextMenuClose?: () => void;
@@ -61,6 +62,7 @@ export function BookOptionsMenu({
   onUnassignBooksFromCollection,
   onCreateCollection,
   onUpdateBook,
+  onEditBook,
   onDeleteBooks,
   contextMenuPoint = null,
   onContextMenuClose,
@@ -327,6 +329,10 @@ export function BookOptionsMenu({
                 return;
               }
               closeMenu();
+              if (onEditBook) {
+                onEditBook(book);
+                return;
+              }
               setEditDetailsOpen(true);
             }}
             className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"

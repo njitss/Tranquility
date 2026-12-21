@@ -2342,6 +2342,20 @@ describe("LibraryView", () => {
     expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
   });
 
+  it("opens Edit Book Details from the right-click menu for a single book", async () => {
+    const { repository } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Harbor Sketches" });
+    fireEvent.contextMenu(card, { clientX: 40, clientY: 50 });
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Edit Book Details" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Harbor Sketches");
+    expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+  });
+
   it("right-clicks a selected multi-selection, disables single-book actions, and deletes all selected books immediately with undo", async () => {
     const { repository, spies } = createFakeRepository();
     const onOpenBook = vi.fn();
