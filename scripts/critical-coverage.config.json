@@ -1,0 +1,341 @@
+{
+  "description": "Risk-based critical-module coverage floors enforced by scripts/check-critical-coverage.mjs after pnpm test. Lowering a floor requires explicit documented approval on the issue.",
+  "modules": [
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/read-aloud-controller.ts",
+      "lines": 85,
+      "branches": 77
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/FoliateReaderCanvas.tsx",
+      "lines": 90,
+      "branches": 78
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/book-search.ts",
+      "lines": 87,
+      "branches": 77
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/page-measurer.ts",
+      "lines": 87,
+      "branches": 79
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/read-aloud-chapters.ts",
+      "lines": 95,
+      "branches": 89
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/foliate-helpers.ts",
+      "lines": 99,
+      "branches": 90
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/lib/web-audio-host.ts",
+      "lines": 95,
+      "branches": 79
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/read-aloud-sentences.ts",
+      "lines": 90,
+      "branches": 82
+    },
+    {
+      "category": "Reading Room / Read-Aloud",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/page-index.ts",
+      "lines": 99,
+      "branches": 95
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/epub-parser.ts",
+      "lines": 87,
+      "branches": 88
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/provider-file-system.ts",
+      "lines": 100,
+      "branches": 100
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/provider-fs-worker-client.ts",
+      "lines": 95,
+      "branches": 92
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/worker-client.ts",
+      "lines": 96,
+      "branches": 91
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/worker-manager.ts",
+      "lines": 91,
+      "branches": 85
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/mcp-http-server.ts",
+      "lines": 85,
+      "branches": 83
+    },
+    {
+      "category": "Main Process / Filesystem / EPUB / Worker",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/wordnet-dictionary.ts",
+      "lines": 92,
+      "branches": 89
+    },
+    {
+      "category": "Main Process / Windows & Platform",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/windows/tray-controller.ts",
+      "lines": 99,
+      "branches": 97
+    },
+    {
+      "category": "Main Process / Windows & Platform",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/windows/overlay-controller.ts",
+      "lines": 95,
+      "branches": 96
+    },
+    {
+      "category": "Main Process / Windows & Platform",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/windows/reader-window-manager.ts",
+      "lines": 87,
+      "branches": 82
+    },
+    {
+      "category": "Main Process / Windows & Platform",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/windows/settings-window.ts",
+      "lines": 97,
+      "branches": 97
+    },
+    {
+      "category": "Main Process / Windows & Platform",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/windows/dock-platform.ts",
+      "lines": 100,
+      "branches": 100
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-api.ts",
+      "lines": 87,
+      "branches": 88
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-remote-files.ts",
+      "lines": 99,
+      "branches": 91
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-transport.ts",
+      "lines": 86,
+      "branches": 80
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-oauth-loopback.ts",
+      "lines": 90,
+      "branches": 87
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-oauth.ts",
+      "lines": 85,
+      "branches": 79
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/book-blob-sync.ts",
+      "lines": 89,
+      "branches": 85
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/sync-engine.ts",
+      "lines": 86,
+      "branches": 79
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/sync-merge.ts",
+      "lines": 96,
+      "branches": 94
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-token-store.ts",
+      "lines": 88,
+      "branches": 88
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/google-drive-sync-controller.ts",
+      "lines": 91,
+      "branches": 76
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/connected-folder-transport.ts",
+      "lines": 90,
+      "branches": 87
+    },
+    {
+      "category": "Google Drive / Cloud Sync",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/main/core/cloud-folder-detector.ts",
+      "lines": 97,
+      "branches": 90
+    },
+    {
+      "category": "Voice Design",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/VoiceDesignView.tsx",
+      "lines": 90,
+      "branches": 83
+    },
+    {
+      "category": "Voice Design",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/voice-design/SavedVoiceModal.tsx",
+      "lines": 94,
+      "branches": 78
+    },
+    {
+      "category": "Voice Design",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/voice-design/VoiceUiHelpers.tsx",
+      "lines": 100,
+      "branches": 93
+    },
+    {
+      "category": "Voice Design",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/views/voice-design/PreviewSaveCard.tsx",
+      "lines": 99,
+      "branches": 89
+    },
+    {
+      "category": "Voice Design",
+      "runtime": "desktop",
+      "path": "apps/desktop/src/renderer/src/lib/wav-encoder.ts",
+      "lines": 99,
+      "branches": 90
+    },
+    {
+      "category": "Python Inference Worker",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/app.py",
+      "lines": 97,
+      "branches": 93
+    },
+    {
+      "category": "Python Inference Worker",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/core/lifecycle.py",
+      "lines": 100,
+      "branches": 91
+    },
+    {
+      "category": "Python Inference Worker",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/core/model_cache.py",
+      "lines": 99,
+      "branches": 92
+    },
+    {
+      "category": "Python Inference Worker",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/core/playback_queue.py",
+      "lines": 93,
+      "branches": 82
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/_mlx_common.py",
+      "lines": 97,
+      "branches": 91
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/apple_tts.py",
+      "lines": 97,
+      "branches": 86
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/kokoro_tts.py",
+      "lines": 100,
+      "branches": 100
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/qwen3_tts.py",
+      "lines": 100,
+      "branches": 100
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/qwen3_tts_base.py",
+      "lines": 100,
+      "branches": 100
+    },
+    {
+      "category": "Python Inference Provider",
+      "runtime": "python",
+      "path": "services/inference/src/tranquility_inference/providers/qwen3_voice_design.py",
+      "lines": 97,
+      "branches": 86
+    }
+  ]
+}

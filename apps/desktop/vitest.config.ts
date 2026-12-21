@@ -7,12 +7,17 @@ export default defineConfig({
   },
   plugins: [react()],
   test: {
+    reporters: [
+      "default",
+      ["../../scripts/vitest-health-reporter.mjs", { outputFile: "coverage/test-health.json" }],
+    ],
     api: { host: "127.0.0.1" },
     include: ["test/**/*.{test.ts,test.tsx}"],
     exclude: ["test/e2e/**"],
     coverage: {
       provider: "v8",
       reporter: ["text", "text-summary", "html", "lcov", "json-summary"],
+      thresholds: { lines: 91, branches: 86, functions: 95, statements: 91 },
       // Measure all non-vendor desktop TS/TSX logic by default. Keep exclusions limited to
       // generated/type-only declarations and minimal composition-root entrypoints.
       include: ["src/**/*.{ts,tsx}"],

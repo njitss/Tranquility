@@ -11,6 +11,12 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeFloat32To24kMonoWav } from "../src/renderer/src/lib/wav-encoder.js";
 import { VoiceDesignView } from "../src/renderer/src/views/VoiceDesignView.js";
+import {
+  restoreAudioEnvironment,
+  stubAudioContext,
+  stubMediaDevices,
+  stubPlaybackAudio,
+} from "./helpers/audio-mocks.js";
 
 function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
   return {
@@ -93,6 +99,7 @@ function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
 describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
   afterEach(() => {
     cleanup();
+    restoreAudioEnvironment();
     vi.restoreAllMocks();
   });
 
@@ -288,13 +295,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       length: 24_000 * 4,
       getChannelData: () => new Float32Array(24_000 * 4).fill(0.1),
     });
-    vi.stubGlobal(
-      "AudioContext",
-      vi.fn().mockImplementation(() => ({
-        decodeAudioData: decodeAudioMock,
-        close: vi.fn().mockResolvedValue(undefined),
-      })),
-    );
+    stubAudioContext({ decodeAudioData: decodeAudioMock });
 
     const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice({ source: "cloned" }));
     const requestMicrophonePermission = vi.fn().mockResolvedValue("denied");
@@ -480,5 +481,306 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
         refText: "Hello from Voice Design.",
       }),
     );
+  });
+
+  it("surfaces workspace errors for missing fields, invalid uploads/drops, preview/save failures, download cancellation, and audition playback", async () => {
+    const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
+    const previewB64 = Buffer.from(wavBytes).toString("base64");
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+    const previewVoiceDesign = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("preview failed"))
+      .mockResolvedValue({
+        audio_base64: previewB64,
+        sample_rate: 24_000,
+        channels: 1,
+        duration_sec: 4,
+      });
+    const createCustomVoice = vi.fn().mockRejectedValue(new Error("save failed"));
+    const cancelModelDownload = vi.fn().mockRejectedValue(new Error("cancel failed"));
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockImplementation((listener) => {
+        stateListener = listener;
+        return () => {};
+      }),
+      listCustomVoices: vi.fn().mockResolvedValue([]),
+      previewVoiceDesign,
+      createCustomVoice,
+      cancelModelDownload,
+    } as unknown as TranquilityBridge;
+
+    const { fakeAudio } = stubPlaybackAudio();
+    fakeAudio.play.mockRejectedValueOnce(new Error("playback failed"));
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const previewSaveSection = await screen.findByTestId("preview-save-section");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter both a Voice Description and a Preview Sentence.",
+    );
+
+    const cloneSection = screen.getByTestId("clone-from-audio-section");
+    const fileInput = within(cloneSection).getByLabelText("Upload audio clip");
+    fireEvent.change(fileInput, { target: { files: [] } });
+
+    const badFile = new File(["bad"], "bad.wav", { type: "audio/wav" });
+    Object.defineProperty(badFile, "arrayBuffer", {
+      value: async () => {
+        throw new Error("decode failed");
+      },
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [badFile] } });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("decode failed");
+
+    const dropTarget = within(cloneSection).getByText("Drop audio or record a sample");
+    fireEvent.dragOver(dropTarget);
+    fireEvent.dragLeave(dropTarget);
+    await act(async () => {
+      fireEvent.drop(dropTarget, { dataTransfer: { files: [badFile] } });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("decode failed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Warm Literary Baritone" }));
+    fireEvent.change(screen.getByLabelText("Preview Sentence"), {
+      target: { value: "Hello from Voice Design." },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("preview failed");
+
+    act(() => {
+      stateListener?.(
+        makeBaseState({
+          modelDownloads: {
+            "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
+              type: "model_download_progress",
+              kind: "tts",
+              provider_id: "qwen3-tts-voice-design",
+              model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+              state: "downloading",
+              downloaded_bytes: 500,
+              total_bytes: 1000,
+              percent: 50,
+            },
+          },
+        }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Cancel$/i }));
+    });
+    expect(cancelModelDownload).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(
+      within(previewSaveSection).getByRole("button", { name: "Play audition take" }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(
+        within(previewSaveSection).getByRole("button", { name: "Play audition take" }),
+      );
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("playback failed");
+
+    await act(async () => {
+      fireEvent.click(
+        within(previewSaveSection).getByRole("button", { name: "Play audition take" }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(previewSaveSection).getByRole("button", { name: "Pause audition take" }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Save$/i }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("save failed");
+  });
+
+  it("records a reference take, merges chunks on stop, and surfaces microphone start failures", async () => {
+    const stopTrack = vi.fn();
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
+    stubMediaDevices({ getUserMedia });
+    const audioContext = stubAudioContext();
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi.fn().mockResolvedValue([]),
+      requestMicrophonePermission: vi.fn().mockResolvedValue("granted"),
+    } as unknown as TranquilityBridge;
+
+    const { unmount } = render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Record$/i }));
+    });
+    expect(await screen.findByText("Recording sample…")).toBeInTheDocument();
+    const processor = audioContext.getProcessor();
+    if (!processor) {
+      throw new Error("Expected recording processor");
+    }
+    processor.onaudioprocess?.({
+      inputBuffer: { getChannelData: () => new Float32Array(24_000 * 3).fill(0.1) },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Stop \(/i }));
+    });
+    expect(await screen.findByText("Recorded sample")).toBeInTheDocument();
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    unmount();
+
+    getUserMedia.mockRejectedValueOnce(new Error("microphone exploded"));
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Record$/i }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("microphone exploded");
+  });
+
+  it("exercises SavedVoiceModal playback, edit cancel, and update/activate/delete failures", async () => {
+    const voice = makeSampleVoice({ description: undefined, refText: undefined });
+    const { fakeAudio } = stubPlaybackAudio();
+    const getCustomVoiceAudio = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("load failed"))
+      .mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const updateCustomVoice = vi.fn().mockRejectedValueOnce(new Error("update failed"));
+    const deleteCustomVoice = vi.fn().mockRejectedValueOnce(new Error("delete failed"));
+    const onUpdateSettings = vi.fn().mockRejectedValueOnce(new Error("activate failed"));
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      getCustomVoiceAudio,
+      updateCustomVoice,
+      deleteCustomVoice,
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    const dialog = await screen.findByRole("dialog");
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Play voice preview" }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("load failed");
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Play voice preview" }));
+    });
+    expect(within(dialog).getByRole("button", { name: "Pause voice preview" })).toBeInTheDocument();
+    act(() => {
+      fakeAudio.onended?.();
+    });
+    expect(within(dialog).getByRole("button", { name: "Play voice preview" })).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("activate failed");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit voice" }));
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Changed" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(within(dialog).queryByLabelText("Name")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit voice" }));
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "New Name" } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("update failed");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Discard$/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Discard$/i }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Confirm Discard/i }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("delete failed");
+  });
+
+  it("handles missing optional Custom Voice bridges during modal playback, edit, and discard", async () => {
+    const voice = makeSampleVoice();
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi.fn().mockResolvedValue([voice]),
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Play voice preview" }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Audio playback bridge is unavailable.",
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit voice" }));
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Renamed" } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Custom Voice update bridge is unavailable.",
+    );
+    expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Discard$/i }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Confirm Discard/i }));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Custom Voice delete bridge is unavailable.",
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
