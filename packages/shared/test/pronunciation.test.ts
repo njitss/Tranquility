@@ -270,20 +270,24 @@ describe("Pronunciation Lexicon shared contracts and validation", () => {
     expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([]);
   });
 
-  it("enforces the 2,000-entry cap when an in-memory create would revive a tombstone", async () => {
-    const repo = new InMemoryLibraryRepository({
-      books: [],
-      collections: [],
-      highlights: [],
-      notes: [],
-      bookmarks: [],
-    });
+  it("enforces the per-scope entry cap when an in-memory create would revive a tombstone", async () => {
+    const limit = 3;
+    const repo = new InMemoryLibraryRepository(
+      {
+        books: [],
+        collections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+      { pronunciationEntryLimit: limit },
+    );
     const deleted = await repo.createPronunciationEntry({
       phrase: "Revive Me",
       respelling: "Ree-vive",
     });
     await repo.deletePronunciationEntry(deleted.id);
-    for (let index = 0; index < MAX_PRONUNCIATION_ENTRIES_PER_SCOPE; index += 1) {
+    for (let index = 0; index < limit; index += 1) {
       await repo.createPronunciationEntry({
         phrase: `Term ${index}`,
         respelling: "Resp-a",
@@ -292,9 +296,7 @@ describe("Pronunciation Lexicon shared contracts and validation", () => {
     await expect(
       repo.createPronunciationEntry({ phrase: "Revive Me", respelling: "Ree-vive" }),
     ).rejects.toThrow(PRONUNCIATION_ERROR_COPY.limit);
-    expect((await repo.listPronunciationEntries()).length).toBe(
-      MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
-    );
+    expect((await repo.listPronunciationEntries()).length).toBe(limit);
     expect(
       (await repo.listPronunciationEntries()).some((item) => item.phrase === "Revive Me"),
     ).toBe(false);
