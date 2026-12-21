@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Dictation ships behind a Coming soon gate in v0.1; keep the implementation wired for later.
+export const DICTATION_AVAILABLE = false;
+
 export const DICTATION_ERROR_CLEAR_MS = 4000;
 export const DICTATION_RECORDING_SUBTITLE = "Listening...";
 export const DICTATION_TRANSCRIBING_SUBTITLE = "Transcribing...";

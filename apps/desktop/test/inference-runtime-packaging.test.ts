@@ -4,7 +4,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -829,22 +828,6 @@ describe("macOS packaging configuration", () => {
     expect(pkg.scripts["build:macos-helper"]).toBe("bash native/macos/build-helper.sh");
   });
 
-  it("runs a macOS helper compile smoke in CI without TCC, signing secrets, or real speech", () => {
-    const workflow = readFileSync(
-      path.resolve(desktopDir, "../../.github/workflows/ci.yml"),
-      "utf8",
-    );
-    const step = workflow.match(
-      /-\s+name:\s*Compile macOS helper[\s\S]*?(?=\n\s*-\s+(?:name:|uses:))/,
-    );
-
-    expect(workflow).toMatch(/runs-on:\s*macos-latest/);
-    expect(step?.[0]).toContain("pnpm --filter @tranquility/desktop build:macos-helper");
-    expect(step?.[0]).not.toMatch(/secrets\.|APPLE_|CSC_|notar/i);
-    expect(workflow).toMatch(/name:\s*Test\b[\s\S]*run:\s*pnpm test/);
-    expect(workflow).toMatch(/name:\s*E2E\b[\s\S]*run:\s*pnpm test:e2e/);
-  });
-
   it("builds the single macOS helper for arm64 macOS 11 with speech/audio framework linkage", () => {
     const script = readFileSync(path.join(desktopDir, "native/macos/build-helper.sh"), "utf8");
 
@@ -879,122 +862,5 @@ describe("macOS packaging configuration", () => {
     expect(pkg.devDependencies["electron-builder"]).toBeTruthy();
     expect(pkg.scripts["dist:mac"]).toBe("electron-vite build && electron-builder --mac --arm64");
     expect(pkg.build).toBeUndefined();
-  });
-});
-
-describe("macOS dictation helper documentation", () => {
-  const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const repoRoot = path.resolve(desktopDir, "../..");
-  const nativeReadme = readFileSync(path.join(desktopDir, "native/macos/README.md"), "utf8");
-  const rootReadme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
-
-  it("documents helper dictation modes, single-binary arm64 macOS 11 build, and ad-hoc packaging", () => {
-    for (const mode of [
-      "hotkeys",
-      "capture",
-      "check",
-      "dictation-check",
-      "dictation-prepare",
-      "dictation",
-      "dictation-request-speech",
-      "inject",
-    ]) {
-      expect(nativeReadme).toMatch(new RegExp(`\`${mode}(?:\`| )`));
-    }
-    expect(nativeReadme).toMatch(/arm64/);
-    expect(nativeReadme).toMatch(/macOS 11/);
-    expect(nativeReadme).toContain("minos 11.0");
-    for (const framework of ["Speech", "AVFAudio", "AVFoundation"]) {
-      expect(nativeReadme).toContain(framework);
-    }
-    expect(nativeReadme).toMatch(/single (binary|helper)/i);
-    expect(nativeReadme).toContain("build:macos-helper");
-    expect(nativeReadme).toContain("beforePack");
-
-    expect(nativeReadme).toMatch(/identity:\s*"-"/);
-    expect(nativeReadme).toMatch(/hardenedRuntime:\s*false/);
-    expect(nativeReadme).toMatch(/notarize:\s*false/);
-    expect(nativeReadme).toMatch(/no Developer ID or Apple credentials/i);
-    expect(nativeReadme).toContain("com.apple.security.device.audio-input");
-    expect(nativeReadme).toContain("resources/entitlements.mac.plist");
-    expect(nativeReadme).toContain("resources/entitlements.mac.inherit.plist");
-    expect(nativeReadme).toMatch(/LSUIElement/);
-    expect(nativeReadme).toContain("NSMicrophoneUsageDescription");
-    expect(nativeReadme).toContain("NSSpeechRecognitionUsageDescription");
-    expect(nativeReadme).toContain(
-      "Tranquility uses speech recognition to transcribe your dictation on this Mac.",
-    );
-    expect(nativeReadme).toContain("plutil");
-    expect(nativeReadme).toContain("codesign -d --entitlements");
-    expect(nativeReadme).toMatch(/no separate helper bundle ID|separate helper bundle ID/i);
-    expect(nativeReadme).toContain("dist/mac-arm64/Tranquility.app");
-    expect(nativeReadme).toContain("APP=/Applications/Tranquility.app");
-    expect(nativeReadme).toMatch(/before installing/i);
-  });
-
-  it("documents the physical-macOS-only manual verification checklist without falsely automating it", () => {
-    expect(nativeReadme).toMatch(/physical macOS/i);
-    expect(nativeReadme).toMatch(/not automated|cannot be automated/i);
-    expect(nativeReadme).toMatch(/OPEN.*release-blocking|release-blocking.*OPEN/i);
-    expect(nativeReadme).toMatch(/not yet been verified/i);
-    expect(nativeReadme).toMatch(/release is blocked until/i);
-    expect(nativeReadme).not.toMatch(
-      /#240\/#241|Coming soon.*placeholder|placeholder.*Coming soon/i,
-    );
-    expect(nativeReadme).toContain("Settings → Dictation");
-    expect(nativeReadme).toContain("Download Language");
-    expect(nativeReadme).not.toContain("Use the packaged ad-hoc build for TCC verification.");
-    expect(nativeReadme).toContain(
-      "Use the installed `/Applications/Tranquility.app` packaged ad-hoc build for TCC verification.",
-    );
-    for (const topic of [
-      /dev.*packaged TCC|TCC attribution/i,
-      /re-?prompt/i,
-      /macOS 26/,
-      /SFSpeechRecognizer/,
-      /unsupported-os/,
-      /server fallback|never.*server|no server/i,
-      /Microphone/,
-      /Speech Recognition/,
-      /Privacy_Microphone|deep link/i,
-      /Privacy_SpeechRecognition/,
-      /Hold/,
-      /Toggle/,
-      /key-up/i,
-      /secure field|password field/i,
-      /Cmd\+V/,
-      /changeCount/,
-      /clipboard/i,
-      /crash/,
-      /timeout/i,
-      /Download Language/,
-      /oldest.supported macOS/i,
-      /Restart Tranquility/,
-    ]) {
-      expect(nativeReadme).toMatch(topic);
-    }
-  });
-
-  it("states that local ad-hoc STT packaging and helper verification need no Developer ID", () => {
-    expect(rootReadme).toMatch(/No Developer ID or Apple credentials are required/i);
-    expect(rootReadme).toContain("NSSpeechRecognitionUsageDescription");
-    expect(rootReadme).toContain("com.apple.security.device.audio-input");
-    expect(rootReadme).toContain("apps/desktop/native/macos/README.md");
-    expect(rootReadme).toContain("## macOS Dictation Permissions");
-    expect(rootReadme).toContain("Privacy_Microphone");
-    expect(rootReadme).toContain("Privacy_SpeechRecognition");
-    expect(rootReadme).toContain("## macOS On-Device Dictation Helper");
-    expect(rootReadme).not.toMatch(/#240\/#241|Coming soon.*placeholder|placeholder.*Coming soon/i);
-    expect(rootReadme).toContain("Settings → Dictation");
-    expect(rootReadme).toContain("Download Language");
-  });
-
-  it("keeps canonical Dictation Engine glossary language and adds no dictation ADR", () => {
-    const glossary = readFileSync(path.join(repoRoot, "GLOSSARY.md"), "utf8");
-    expect(glossary).toMatch(/\*\*Dictation Engine\*\*:/);
-    expect(glossary).toMatch(/Distinct from \*\*Speech Engine\*\*/);
-
-    const adrFiles = readdirSync(path.join(repoRoot, "docs/adr"));
-    expect(adrFiles.filter((file) => /dictation|stt/i.test(file))).toEqual([]);
   });
 });

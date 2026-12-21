@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AppleICloudIcon,
   Button,
   Card,
   CardContent,
+  CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
+  CatalogIcon,
   Checkbox,
   Chip,
   Field,
   FieldLabel,
+  GoogleDriveIcon,
   Input,
   RangeSlider,
   Select,
@@ -21,6 +26,8 @@ import {
   applyDocumentTheme,
   chipVariants,
   cn,
+  isLucideCatalogIconName,
+  searchLucideCatalogIconNames,
 } from "../src/index.js";
 
 describe("@tranquility/design-system components", () => {
@@ -310,6 +317,50 @@ describe("@tranquility/design-system components", () => {
     expect(action.closest("label")).toBeNull();
     fireEvent.click(action);
     expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders CardDescription, CardFooter, and brand icons with resolved sizes", () => {
+    render(
+      <Card>
+        <CardDescription className="custom-description">Quiet description</CardDescription>
+        <CardFooter className="custom-footer">Footer action</CardFooter>
+        <AppleICloudIcon size={32} aria-label="iCloud sync" />
+        <AppleICloudIcon size="28" />
+        <AppleICloudIcon size="not-a-number" />
+        <AppleICloudIcon />
+        <GoogleDriveIcon size={20} aria-label="Drive sync" />
+      </Card>,
+    );
+
+    expect(screen.getByText("Quiet description")).toHaveClass("custom-description");
+    expect(screen.getByText("Footer action")).toHaveClass("custom-footer");
+    expect(screen.getByLabelText("iCloud sync")).toHaveAttribute("width", "32");
+    expect(screen.getByLabelText("iCloud sync")).toHaveAttribute("height", "32");
+    expect(screen.getByLabelText("Drive sync")).toHaveAttribute("width", "20");
+  });
+
+  it("exposes catalog icon lookup, search normalization, valid rendering, and fallbacks", async () => {
+    expect(isLucideCatalogIconName("book-open")).toBe(true);
+    expect(isLucideCatalogIconName("not-a-real-icon")).toBe(false);
+    expect(searchLucideCatalogIconNames("")).toContain("book-open");
+    expect(searchLucideCatalogIconNames("  Book   Open ")).toContain("book-open");
+    expect(searchLucideCatalogIconNames("zzzz-no-match")).toEqual([]);
+
+    const fallback = () => <span data-testid="icon-fallback">Missing</span>;
+    const missing = render(<CatalogIcon name="not-a-real-icon" fallback={fallback} />);
+    expect(screen.getByTestId("icon-fallback")).toBeInTheDocument();
+    missing.unmount();
+    const empty = render(<CatalogIcon name="not-a-real-icon" />);
+    expect(empty.container.firstChild).toBeNull();
+    empty.unmount();
+
+    const valid = render(
+      <CatalogIcon name="book-open" size={18} strokeWidth={2} className="custom-icon" />,
+    );
+    await waitFor(() => expect(valid.container.querySelector("svg")).not.toBeNull());
+
+    const named = render(<CatalogIcon name="book-open" size="lg" fallback={fallback} />);
+    await waitFor(() => expect(named.container.querySelector("svg")).not.toBeNull());
   });
 
   it("synchronizes data-theme on documentElement", () => {

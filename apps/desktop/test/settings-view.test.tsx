@@ -861,7 +861,7 @@ describe("SettingsView", () => {
     }
   });
 
-  it("renders the flat Dictation (STT) section without legacy placeholder or provider controls", () => {
+  it("renders the flat Dictation (STT) Coming soon card without actionable controls", () => {
     const { bridge } = createBridgeMock();
     render(
       <SettingsView
@@ -876,112 +876,77 @@ describe("SettingsView", () => {
     expect(
       within(dictationSection).getByRole("heading", { name: "Dictation (STT)" }),
     ).toBeVisible();
-    expect(within(dictationSection).queryByText("Coming soon")).not.toBeInTheDocument();
-    expect(
-      within(dictationSection).queryByText("On-device Dictation in development."),
-    ).not.toBeInTheDocument();
-    expect(within(dictationSection).queryByLabelText("Provider")).not.toBeInTheDocument();
-    expect(
-      within(dictationSection).queryByRole("button", { name: /Load STT Model/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(dictationSection).queryByRole("button", { name: /Toggle Dictation section/i }),
-    ).not.toBeInTheDocument();
+    expect(within(dictationSection).getByTestId("dictation-status-badge")).toHaveTextContent(
+      "Coming soon",
+    );
+    expect(within(dictationSection).getByTestId("dictation-coming-soon-copy")).toHaveTextContent(
+      "Dictation is coming soon. On-device speech recognition isn’t available yet.",
+    );
+    expect(within(dictationSection).queryAllByRole("button")).toEqual([]);
+    expect(within(dictationSection).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(dictationSection).queryByRole("radio")).not.toBeInTheDocument();
+    expect(dictationSection).not.toHaveTextContent(
+      /Download Language|On-Device Speech Engine|Apple Speech|Mock Dictation|Shortcut/,
+    );
   });
 
-  it("wires Dictation settings updates and essential search terms through the fake bridge", async () => {
-    const readyDictation: DesktopAppState["dictation"] = {
-      engine: "apple-speech",
-      api: "speech-analyzer",
-      state: "ready",
-      reason: null,
-      requestedLanguage: "auto",
-      resolvedLocale: "en-US",
-      supportedLanguages: [
-        {
-          id: "en-US",
-          label: "English (United States)",
-          onDevice: true,
-          assetStatus: "installed",
-        },
-        {
-          id: "de-DE",
-          label: "German (Germany)",
-          onDevice: true,
-          assetStatus: "installed",
-        },
-      ],
-      shortcut: {
-        status: "registered",
-        accelerator: "Alt+Space",
-        unavailableReason: null,
-      },
-    };
+  it("routes Dictation coming-soon search terms and hides obsolete actionable controls from search", () => {
     const { bridge } = createBridgeMock(
       createTestState({
-        dictation: readyDictation,
+        dictation: {
+          engine: "apple-speech",
+          api: "speech-analyzer",
+          state: "unavailable",
+          reason: "assets-missing",
+          requestedLanguage: "auto",
+          resolvedLocale: "en-US",
+          supportedLanguages: [
+            {
+              id: "en-US",
+              label: "English (United States)",
+              onDevice: true,
+              assetStatus: "downloadable",
+            },
+          ],
+          shortcut: {
+            status: "unavailable",
+            accelerator: "Alt+Space",
+            unavailableReason: "conflict",
+          },
+          downloadProgress: null,
+          downloadError: false,
+        },
       }),
     );
-    const onUpdateSettings = vi.fn();
 
     render(
       <SettingsView
         bridge={bridge}
         settings={createMockProviderSettings()}
-        onUpdateSettings={onUpdateSettings}
+        onUpdateSettings={vi.fn()}
       />,
     );
-    selectSettingsSection("Dictation (STT)");
-
-    const section = await screen.findByTestId("dictation-section");
-    await waitFor(() =>
-      expect(within(section).getByTestId("dictation-status-badge")).toHaveTextContent("ready"),
-    );
-    expect(within(section).getByText("Apple Speech · On-device · Ready")).toBeInTheDocument();
-    expect(
-      within(section).getByRole("button", { name: "On-Device Speech Engine" }),
-    ).toHaveAttribute("aria-expanded", "false");
-    expect(within(section).queryByLabelText("Language")).not.toBeInTheDocument();
-
     const searchInput = screen.getByLabelText("Search settings");
     for (const term of [
       "Dictation",
       "Speech-to-Text",
       "STT",
-      "Apple Speech",
-      "On-device",
-      "Hold",
-      "Toggle",
-      "Language",
-      "Alt+Space",
-      "Download Language",
-      "Mock Dictation",
-      "Test mode",
-      "Unavailable",
-      "Ready",
+      "Coming soon",
+      "On-device speech recognition",
     ]) {
       fireEvent.change(searchInput, { target: { value: term } });
-      expect(screen.getByTestId("dictation-section")).toBeVisible();
+      const section = screen.getByTestId("dictation-section");
+      expect(section).toBeVisible();
+      expect(within(section).getByTestId("dictation-status-badge")).toHaveTextContent(
+        "Coming soon",
+      );
     }
 
-    fireEvent.change(searchInput, { target: { value: "Language" } });
-    expect(screen.getByLabelText("Language")).toBeVisible();
-    expect(screen.queryByText("Shortcut")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "de-DE" } });
-    expect(onUpdateSettings).toHaveBeenCalledWith({ stt: { language: "de-DE" } });
-
-    fireEvent.change(searchInput, { target: { value: "Dictation" } });
-    expect(screen.getByText("Shortcut")).toBeVisible();
-    fireEvent.click(screen.getByRole("radio", { name: "Toggle" }));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ stt: { activationMode: "toggle" } });
-
-    for (const term of ["Shortcut", "Auto-detect"]) {
+    for (const term of ["Download Language", "On-Device Speech Engine", "Activation"]) {
       fireEvent.change(searchInput, { target: { value: term } });
-      expect(screen.getByTestId("dictation-section")).toBeVisible();
+      expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
+      expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
     }
-    fireEvent.change(searchInput, { target: { value: "Activation" } });
-    expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
-    expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
   });
 
   it("renders unified Speech Engine & Voice card with state-specific Load or Unload, Apple-percentage & seconds Prosody grid, and Test Playback with Play/Stop only", async () => {

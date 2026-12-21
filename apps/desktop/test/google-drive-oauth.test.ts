@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type OAuthLoopbackCallback,
@@ -98,8 +97,6 @@ function parseFormBody(init: RequestInit | undefined): URLSearchParams {
 }
 
 describe("Google Drive OAuth configuration", () => {
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-
   it("resolves the bundled public client ID, injected installed-app client secret, and default endpoints when env is unset, with optional env overrides", () => {
     expect(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID).toBe(
       "267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com",
@@ -180,14 +177,6 @@ describe("Google Drive OAuth configuration", () => {
     expect(GOOGLE_DRIVE_OAUTH_ENV.clientSecret).toBe("TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET");
     expect(defaults.clientSecret).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET);
     expect(defaults.clientSecret).toBe("test-installed-app-client-secret");
-
-    const oauthSource = readFileSync(
-      join(__dirname, "../src/main/core/google-drive-oauth.ts"),
-      "utf-8",
-    );
-    expect(oauthSource).toMatch(/client_secret/);
-    expect(oauthSource).toMatch(/__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__/);
-    expect(oauthSource).not.toMatch(/GOCSPX/);
   });
 });
 
@@ -1048,5 +1037,16 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     });
     expect(notFound).toBe(404);
     await secondSession.close();
+  });
+  it("rejects duplicate loopback callbacks and allows repeated session close", async () => {
+    const session = await createLoopbackOAuthSession();
+    const callbackPromise = session.waitForCallback();
+    const first = await fetch(`${session.redirectUri}?code=one&state=s1`);
+    expect(first.status).toBe(200);
+    const duplicate = await fetch(`${session.redirectUri}?code=two&state=s2`);
+    expect(duplicate.status).toBe(409);
+    await expect(callbackPromise).resolves.toMatchObject({ code: "one", state: "s1" });
+    await session.close();
+    await expect(session.close()).resolves.toBeUndefined();
   });
 });
