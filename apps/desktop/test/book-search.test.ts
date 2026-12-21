@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { EpubCfi } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   type BookSearchMatch,
   type BookSearchReaderPort,
@@ -189,7 +189,10 @@ describe("book-search", () => {
     expect(first?.matches.map((m) => m.id)).toEqual(second?.matches.map((m) => m.id));
     expect(new Set(first?.matches.map((m) => m.id)).size).toBe(2);
 
-    const [m1, m2] = first?.matches as BookSearchMatch[];
+    if (first === undefined) {
+      throw new Error("expected a finished search result");
+    }
+    const [m1, m2] = first.matches as BookSearchMatch[];
     expect(m1).toMatchObject({
       sectionIndex: 0,
       sectionHref: "OEBPS/ch1.xhtml",

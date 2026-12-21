@@ -1,8 +1,22 @@
-import { Button, Icon, Input, Plus, Popover, Text, X } from "@tranquility/design-system";
-import type { Collection } from "@tranquility/shared";
+import {
+  Button,
+  Icon,
+  IconButton,
+  Input,
+  MenuItem,
+  Plus,
+  Popover,
+  Text,
+  X,
+} from "@tranquility/design-system";
+import type { Book, Collection, CollectionIcon } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
+import { CollectionIconFormButton } from "../../components/CollectionIconFormButton.js";
 import type { CollectionTreeNode } from "../../lib/collection-tree.js";
-import { CollectionAssignmentTree } from "./CollectionAssignmentTree.js";
+import {
+  CollectionAssignmentTree,
+  type CollectionMembershipState,
+} from "./CollectionAssignmentTree.js";
 
 export interface AddToCollectionSubmenuProps {
   open: boolean;
@@ -13,18 +27,24 @@ export interface AddToCollectionSubmenuProps {
   collections: readonly Collection[];
   collectionTree: readonly CollectionTreeNode[];
   canCreateCollection: boolean;
-  bookCollectionIds: readonly string[];
+  books: readonly Book[];
   pendingCollectionId: string | null;
   submittingCollection: boolean;
   creatingCollection: boolean;
   newCollectionName: string;
+  newCollectionIcon: CollectionIcon | null;
+  collectionIconPickerOpen: boolean;
+  onOpenNewCollectionIconPicker: () => void;
   newCollectionButtonRef: RefObject<HTMLButtonElement>;
   newCollectionInputRef: RefObject<HTMLInputElement>;
   onNewCollectionNameChange: (value: string) => void;
   onStartCollectionCreation: () => void;
   onCancelCollectionCreation: () => void;
   onCreateCollection: (event: FormEvent<HTMLFormElement>) => Promise<void> | void;
-  onToggleCollection: (collection: Collection) => Promise<void> | void;
+  onToggleCollection: (
+    collection: Collection,
+    state: CollectionMembershipState,
+  ) => Promise<void> | void;
   onCloseMenu: () => void;
 }
 
@@ -37,11 +57,14 @@ export function AddToCollectionSubmenu({
   collections,
   collectionTree,
   canCreateCollection,
-  bookCollectionIds,
+  books,
   pendingCollectionId,
   submittingCollection,
   creatingCollection,
   newCollectionName,
+  newCollectionIcon,
+  collectionIconPickerOpen,
+  onOpenNewCollectionIconPicker,
   newCollectionButtonRef,
   newCollectionInputRef,
   onNewCollectionNameChange,
@@ -57,6 +80,8 @@ export function AddToCollectionSubmenu({
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Add to Collection"
+      closeOnEscape={!collectionIconPickerOpen}
+      closeOnOutsideClick={!collectionIconPickerOpen}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       className="absolute left-full top-0 ml-2 z-40 w-64 p-gutter-sm flex flex-col gap-gutter-xs"
@@ -65,15 +90,17 @@ export function AddToCollectionSubmenu({
         <Text as="p" variant="label-sm" tone="muted">
           Add to Collection
         </Text>
-        <button
+        <IconButton
+          variant="ghost"
+          size="xs"
           type="button"
           aria-label="Close menu"
           title="Close menu"
           onClick={onCloseMenu}
-          className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon icon={X} size="xs" />
-        </button>
+        </IconButton>
       </div>
       {collections.length === 0 ? (
         <Text variant="ui-md" tone="muted" className="px-gutter-sm py-1">
@@ -82,7 +109,7 @@ export function AddToCollectionSubmenu({
       ) : (
         <CollectionAssignmentTree
           nodes={collectionTree}
-          bookCollectionIds={bookCollectionIds}
+          books={books}
           pendingCollectionId={pendingCollectionId}
           submittingCollection={submittingCollection}
           onToggleCollection={onToggleCollection}
@@ -102,15 +129,24 @@ export function AddToCollectionSubmenu({
               }}
               className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
             >
-              <Input
-                ref={newCollectionInputRef}
-                aria-label="New Collection name"
-                placeholder="Collection name"
-                value={newCollectionName}
-                onChange={(event) => onNewCollectionNameChange(event.target.value)}
-                autoFocus
-                disabled={submittingCollection}
-              />
+              <div className="flex items-center gap-gutter-xs">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    ref={newCollectionInputRef}
+                    aria-label="New Collection name"
+                    placeholder="Collection name"
+                    value={newCollectionName}
+                    onChange={(event) => onNewCollectionNameChange(event.target.value)}
+                    autoFocus
+                    disabled={submittingCollection}
+                  />
+                </div>
+                <CollectionIconFormButton
+                  icon={newCollectionIcon}
+                  disabled={submittingCollection}
+                  onClick={onOpenNewCollectionIconPicker}
+                />
+              </div>
               <div className="flex items-center justify-end gap-gutter-xs">
                 <Button
                   type="button"
@@ -132,17 +168,17 @@ export function AddToCollectionSubmenu({
               </div>
             </form>
           ) : (
-            <button
+            <MenuItem
               ref={newCollectionButtonRef}
-              type="button"
+              icon={Plus}
+              tone="primary"
               aria-label="New Collection"
               aria-disabled={submittingCollection}
               onClick={onStartCollectionCreation}
-              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              className="aria-disabled:opacity-55 aria-disabled:cursor-not-allowed"
             >
-              <Icon icon={Plus} size="xs" />
-              <span>New Collection</span>
-            </button>
+              New Collection
+            </MenuItem>
           )}
         </div>
       ) : null}

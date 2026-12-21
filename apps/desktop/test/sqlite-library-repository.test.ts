@@ -194,6 +194,120 @@ describe("SqliteLibraryRepository", () => {
     expect(resetFmt.fontSizePx).toBe(18);
   });
 
+  it("persists Collection icons across restarts and updates or clears them through one patch", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo1 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo1);
+
+    const lucide = await repo1.createCollection({
+      name: "Lucide Icon",
+      icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+    });
+    expect(lucide.icon).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
+
+    const emoji = await repo1.createCollection({
+      name: "Emoji Icon",
+      icon: { kind: "emoji", emoji: "📚" },
+    });
+    expect(emoji.icon).toEqual({ kind: "emoji", emoji: "📚" });
+
+    const renamed = await repo1.updateCollection(lucide.id, { name: "Renamed Icon" });
+    expect(renamed.name).toBe("Renamed Icon");
+    expect(renamed.icon).toEqual(lucide.icon);
+
+    const cleared = await repo1.updateCollection(emoji.id, { icon: null });
+    expect(cleared.icon).toBeNull();
+    await expect(repo1.updateCollection(lucide.id, {})).rejects.toThrow();
+    await expect(
+      repo1.updateCollection(lucide.id, {
+        icon: { kind: "lucide", name: "star", color: "not-a-color" },
+      }),
+    ).rejects.toThrow();
+
+    const updated = await repo1.updateCollection(lucide.id, {
+      icon: { kind: "lucide", name: "star", color: "#AA3344" },
+    });
+    expect(updated.icon).toEqual({ kind: "lucide", name: "star", color: "#aa3344" });
+
+    const exported = repo1.exportSyncRecords();
+    expect(exported.collections.find((collection) => collection.id === lucide.id)?.icon).toEqual({
+      kind: "lucide",
+      name: "star",
+      color: "#aa3344",
+    });
+    expect(exported.collections.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
+
+    repo1.close();
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const row = inspectDb
+        .prepare("SELECT icon_json FROM collections WHERE id = ?")
+        .get(lucide.id) as { icon_json: string | null } | undefined;
+      expect(JSON.parse(row?.icon_json ?? "null")).toEqual({
+        kind: "lucide",
+        name: "star",
+        color: "#aa3344",
+      });
+    } finally {
+      inspectDb.close();
+    }
+
+    const repo2 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo2);
+    const reloaded = await repo2.listCollections();
+    expect(reloaded.find((collection) => collection.id === lucide.id)?.icon).toEqual({
+      kind: "lucide",
+      name: "star",
+      color: "#aa3344",
+    });
+    expect(reloaded.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
+  });
+
+  it("loads legacy plain-text emoji Collection icons as unset", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    const created = await repo.createCollection({ name: "Legacy Text Icon" });
+    repo.close();
+
+    const db = new Database(join(userDataDir, "library.db"));
+    try {
+      db.prepare("UPDATE collections SET icon_json = ? WHERE id = ?").run(
+        JSON.stringify({ kind: "emoji", emoji: "a" }),
+        created.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const reopened = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(reopened);
+    expect(
+      (await reopened.listCollections()).find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+    expect(
+      reopened.exportSyncRecords().collections.find((item) => item.id === created.id)?.icon,
+    ).toBeNull();
+  });
+
   it("persists Highlight palette CRUD, delete/reassign rollback, last-entry guard, and orphan reads", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
@@ -1138,10 +1252,10 @@ describe("SqliteLibraryRepository", () => {
     });
     openRepos.push(repo1);
 
-    const renamed = await repo1.renameCollection("col-beta", { name: "  Studio Craft  " });
+    const renamed = await repo1.updateCollection("col-beta", { name: "  Studio Craft  " });
     expect(renamed).toMatchObject({ id: "col-beta", name: "Studio Craft" });
-    await expect(repo1.renameCollection("col-beta", { name: "   " })).rejects.toThrow();
-    await expect(repo1.renameCollection("missing-col", { name: "Nope" })).rejects.toThrow(
+    await expect(repo1.updateCollection("col-beta", { name: "   " })).rejects.toThrow();
+    await expect(repo1.updateCollection("missing-col", { name: "Nope" })).rejects.toThrow(
       /Collection not found/i,
     );
 
@@ -1228,7 +1342,7 @@ describe("SqliteLibraryRepository", () => {
     expect(await repo2.listAnnotations("book-sample-1")).toEqual(sample1Annotations);
     expect(await repo2.getBook("book-sample-3")).not.toBeNull();
     await expect(repo2.deleteCollection("col-beta")).rejects.toThrow(/Collection not found/i);
-    await expect(repo2.renameCollection("col-beta", { name: "Ghost" })).rejects.toThrow(
+    await expect(repo2.updateCollection("col-beta", { name: "Ghost" })).rejects.toThrow(
       /Collection not found/i,
     );
     await expect(repo2.assignBookToCollection("book-sample-2", "col-beta")).rejects.toThrow(
@@ -1393,7 +1507,7 @@ describe("SqliteLibraryRepository", () => {
     const grandchild = await repo1.createCollection({ name: "Grandchild", parentId: child.id });
     expect(parent.parentId).toBeNull();
     expect(child.parentId).toBe(parent.id);
-    expect(Object.keys(parent).sort()).toEqual(["createdAt", "id", "name", "parentId"]);
+    expect(Object.keys(parent).sort()).toEqual(["createdAt", "icon", "id", "name", "parentId"]);
 
     await repo1.assignBookToCollection("book-sample-1", child.id);
 

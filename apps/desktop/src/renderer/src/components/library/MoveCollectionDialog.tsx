@@ -4,6 +4,7 @@ import {
   Check,
   Folder,
   Icon,
+  Input,
   Modal,
   Text,
   cn,
@@ -76,9 +77,10 @@ export function MoveCollectionDialog({
       <div
         role="radiogroup"
         aria-label="Destination collection"
-        className="tq-nested-card p-2 bg-surface-container-lowest/80 dark:bg-surface-container-low/80 flex flex-col gap-0.5"
+        className="tq-nested-card p-2 bg-surface-container-low flex flex-col gap-0.5"
       >
         <label
+          htmlFor="move-destination-top-level"
           title={
             canMoveToTopLevel
               ? undefined
@@ -92,7 +94,8 @@ export function MoveCollectionDialog({
               : "hover:bg-surface-container cursor-pointer",
           )}
         >
-          <input
+          <Input
+            id="move-destination-top-level"
             type="radio"
             name={moveDestinationGroupName}
             value=""
@@ -135,7 +138,7 @@ export function MoveCollectionDialog({
           className="px-3 py-2 rounded-default bg-error-container/70 border border-error/30 flex items-center gap-2"
         >
           <Icon icon={AlertCircle} size="xs" className="text-error shrink-0" />
-          <span className="font-ui text-[12px] text-on-error-container">
+          <span className="font-ui text-ui-sm text-on-error-container">
             Unable to move Collection.
           </span>
         </div>

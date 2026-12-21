@@ -131,7 +131,7 @@ function readerDarkColors(): ResolvedReaderRoleColors {
 }
 
 function deriveSurfaceDim(background: string, scheme: ResolvedColorScheme): string {
-  return compositeHexColor("#000000", background, scheme === "dark" ? 0.25 : 0.07);
+  return compositeHexColor(tokens[scheme].shadow, background, scheme === "dark" ? 0.25 : 0.07);
 }
 
 function appendBackgroundFamily(
@@ -152,7 +152,7 @@ function appendCardSurfaceFamily(
 ): void {
   const mixTowardText = (alpha: number) => compositeHexColor(primaryText, cardSurface, alpha);
   const containerLowest =
-    scheme === "dark" ? compositeHexColor("#000000", cardSurface, 0.45) : cardSurface;
+    scheme === "dark" ? compositeHexColor(tokens[scheme].shadow, cardSurface, 0.45) : cardSurface;
   const containerLow = scheme === "dark" ? cardSurface : mixTowardText(0.03);
   const container = mixTowardText(0.06);
   const containerHigh = mixTowardText(0.1);

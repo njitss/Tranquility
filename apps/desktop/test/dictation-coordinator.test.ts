@@ -349,10 +349,14 @@ describe("DictationCoordinator", () => {
     const h = createHarness();
     vi.useFakeTimers();
     try {
-      h.engine.disposeHandler = () =>
-        new Promise<void>((resolve) => {
-          setTimeout(resolve, 6_000);
-        });
+      let resolveDispose!: () => void;
+      const disposeGate = new Promise<void>((resolve) => {
+        resolveDispose = resolve;
+      });
+      h.engine.disposeHandler = () => {
+        setTimeout(resolveDispose, 6_000);
+        return disposeGate;
+      };
       const disposePromise = h.coordinator.dispose();
       let resolved = false;
       void disposePromise.then(() => {

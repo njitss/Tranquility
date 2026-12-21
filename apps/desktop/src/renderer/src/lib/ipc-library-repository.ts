@@ -59,8 +59,8 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     listCollections: () => call<Collection[]>({ method: "listCollections" }),
     createCollection: (input: CreateCollectionInput) =>
       call<Collection>({ method: "createCollection", input }),
-    renameCollection: (collectionId: string, input: UpdateCollectionInput) =>
-      call<Collection>({ method: "renameCollection", collectionId, input }),
+    updateCollection: (collectionId: string, input: UpdateCollectionInput) =>
+      call<Collection>({ method: "updateCollection", collectionId, input }),
     moveCollection: (collectionId: string, input: MoveCollectionInput) =>
       call<Collection>({ method: "moveCollection", collectionId, input }),
     deleteCollection: (collectionId: string) =>

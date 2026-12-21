@@ -1559,7 +1559,7 @@ export class TTSQueueCoordinator {
     const outcomeFromEvent = (
       event: TerminalStreamEvent,
       fallbackSentenceCount: number,
-      sessionId: string | null,
+      _sessionId: string | null,
     ): SpeechTerminalOutcome => {
       const sentenceCount =
         event.type === "completed"

@@ -473,10 +473,10 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   return (
     <section
       aria-label="Voice Design"
-      className="w-full max-w-[660px] mx-auto flex flex-col gap-gutter-md pb-10"
+      className="w-full max-w-(--tq-layout-voice-design-max-width) mx-auto flex flex-col gap-gutter-md pb-10"
     >
       <header className="flex items-center justify-between gap-gutter-sm">
-        <h1 className="font-headline text-[24px] leading-tight font-bold text-on-surface text-balance m-0">
+        <h1 className="font-headline text-headline-md leading-tight font-bold text-on-surface text-balance m-0">
           Voice Design
         </h1>
         {activeVoice ? (

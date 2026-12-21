@@ -601,7 +601,7 @@ describe("SQLite sync storage port", () => {
     const localCollection = await repo.createCollection({ name: "After Merge" });
     expect(Date.parse(localCollection.createdAt)).toBeGreaterThan(Date.parse(remoteMaxUpdatedAt));
 
-    const renamed = await repo.renameCollection("col-real", { name: "Local Rename" });
+    const renamed = await repo.updateCollection("col-real", { name: "Local Rename" });
     expect(renamed.name).toBe("Local Rename");
     const inspectLocalEdit = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
@@ -866,7 +866,15 @@ describe("SQLite sync storage port", () => {
     expect(
       SYNC_ENTITY_REGISTRY.find((registration) => registration.entity === "collections")
         ?.requiredColumns,
-    ).toEqual(["id", "created_at", "parent_id", "updated_at", "deleted_at", "device_id"]);
+    ).toEqual([
+      "id",
+      "created_at",
+      "parent_id",
+      "icon_json",
+      "updated_at",
+      "deleted_at",
+      "device_id",
+    ]);
   });
 
   it("keeps raw sync metadata and tombstones out of renderer-facing Library seams", async () => {
