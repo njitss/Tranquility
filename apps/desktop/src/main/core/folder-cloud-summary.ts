@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
-import type { RemoteBooksResult } from "@tranquility/shared";
+import type { CloudSummaryResult } from "@tranquility/shared";
+import { summarizeRemoteRecords } from "./cloud-summary.js";
 import {
   DEVICES_DIRECTORY_NAME,
   TRANQUILITY_DIRECTORY_NAME,
@@ -12,11 +13,10 @@ import {
   type ProviderFileSystem,
   getProviderErrorCode,
 } from "./provider-file-system.js";
-import { activeRemoteBooks } from "./remote-books.js";
 import type { SyncMergeRecordSet } from "./sync-merge.js";
 import { parseSyncSnapshotText } from "./sync-snapshot.js";
 
-export interface FolderRemoteBooksListerOptions {
+export interface FolderCloudSummaryReaderOptions {
   folderPath: string;
   fs: ProviderFileSystem;
   isConnected?: () => boolean;
@@ -30,7 +30,7 @@ function isMissingError(error: unknown): boolean {
   return getProviderErrorCode(error).toUpperCase() === "ENOENT";
 }
 
-function mapError(error: unknown): RemoteBooksResult {
+function mapError(error: unknown): CloudSummaryResult {
   const info = classifyProviderReadError(error);
   switch (info.kind) {
     case "permission":
@@ -49,20 +49,20 @@ function mapError(error: unknown): RemoteBooksResult {
 }
 
 /**
- * Strictly read-only lister for Remote Books in connected-folder Sync
+ * Strictly read-only reader for the Cloud Summary in connected-folder Sync
  * Providers (iCloud Drive and Another Folder). It only resolves the folder,
  * lists snapshot filenames, and reads snapshot files; it never validates,
  * creates directories, writes probes, renames, deletes, or uploads, and it
  * never exposes paths, filenames, device IDs, blob details, or credentials.
  */
-export class FolderRemoteBooksLister {
+export class FolderCloudSummaryReader {
   private readonly folderPath: string;
   private readonly fs: ProviderFileSystem;
   private readonly isConnected?: () => boolean;
   private readonly signal?: AbortSignal;
   private readonly operationTimeoutMs: number;
 
-  constructor(options: FolderRemoteBooksListerOptions) {
+  constructor(options: FolderCloudSummaryReaderOptions) {
     this.folderPath = options.folderPath;
     this.fs = options.fs;
     this.isConnected = options.isConnected;
@@ -77,7 +77,7 @@ export class FolderRemoteBooksLister {
     return withTimeout(operation, this.operationTimeoutMs);
   }
 
-  private connectionClosed(signal: AbortSignal | undefined): RemoteBooksResult | null {
+  private connectionClosed(signal: AbortSignal | undefined): CloudSummaryResult | null {
     if (signal?.aborted) {
       return { status: "error", reason: "cancelled" };
     }
@@ -87,7 +87,7 @@ export class FolderRemoteBooksLister {
     return null;
   }
 
-  async listBooks(options: { signal?: AbortSignal } = {}): Promise<RemoteBooksResult> {
+  async getSummary(options: { signal?: AbortSignal } = {}): Promise<CloudSummaryResult> {
     const signal = options.signal ?? this.signal;
     const closed = this.connectionClosed(signal);
     if (closed) {
@@ -118,7 +118,7 @@ export class FolderRemoteBooksLister {
         entries = await this.call(() => this.fs.readdir(devicesPath));
       } catch (error) {
         if (isMissingError(error)) {
-          return { status: "listed", books: [] };
+          return { status: "ready", summary: { books: 0, voices: 0 } };
         }
         throw error;
       }
@@ -178,7 +178,7 @@ export class FolderRemoteBooksLister {
       if (readableSnapshots === 0 && corruptSnapshots > 0) {
         return { status: "error", reason: "corrupt" };
       }
-      return { status: "listed", books: activeRemoteBooks(recordSets) };
+      return { status: "ready", summary: summarizeRemoteRecords(recordSets) };
     } catch (error) {
       if (signal?.aborted) {
         return { status: "error", reason: "cancelled" };

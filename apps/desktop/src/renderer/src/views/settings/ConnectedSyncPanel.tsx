@@ -12,9 +12,9 @@ import {
   RefreshCw,
   cn,
 } from "@tranquility/design-system";
-import type { RemoteBooksErrorReason, SyncStateSnapshot } from "@tranquility/shared";
+import type { CloudSummaryErrorReason, SyncStateSnapshot } from "@tranquility/shared";
 import type { RefObject } from "react";
-import { RemoteBooksPanel, type RemoteBooksState } from "./RemoteBooksPanel.js";
+import { CloudSummaryPanel, type CloudSummaryState } from "./CloudSummaryPanel.js";
 
 export interface SyncStatusPresentation {
   label: string;
@@ -43,14 +43,10 @@ export interface ConnectedSyncPanelProps {
   onOpenDisconnectConfirm: () => void;
   onCancelDisconnectConfirm: () => void;
   onConfirmDisconnect: () => void;
-  showRemoteBooks: boolean;
-  remoteBooksOpen: boolean;
-  remoteBooksPanelId: string;
-  remoteBooksState: RemoteBooksState;
-  remoteBooksEmptyCopy: string;
-  remoteBooksErrorCopy: Record<RemoteBooksErrorReason, string>;
-  onToggleRemoteBooks: () => void;
-  onRetryRemoteBooks: () => void;
+  cloudSummaryState: CloudSummaryState;
+  cloudSummaryEmptyCopy: string;
+  cloudSummaryErrorCopy: Record<CloudSummaryErrorReason, string>;
+  onRetryCloudSummary: () => void;
   onOpenICloudSettings?: () => void;
 }
 
@@ -75,14 +71,10 @@ export function ConnectedSyncPanel({
   onOpenDisconnectConfirm,
   onCancelDisconnectConfirm,
   onConfirmDisconnect,
-  showRemoteBooks,
-  remoteBooksOpen,
-  remoteBooksPanelId,
-  remoteBooksState,
-  remoteBooksEmptyCopy,
-  remoteBooksErrorCopy,
-  onToggleRemoteBooks,
-  onRetryRemoteBooks,
+  cloudSummaryState,
+  cloudSummaryEmptyCopy,
+  cloudSummaryErrorCopy,
+  onRetryCloudSummary,
   onOpenICloudSettings,
 }: ConnectedSyncPanelProps) {
   const iCloudUnavailable =
@@ -267,17 +259,12 @@ export function ConnectedSyncPanel({
         </fieldset>
       ) : null}
 
-      {showRemoteBooks ? (
-        <RemoteBooksPanel
-          open={remoteBooksOpen}
-          panelId={remoteBooksPanelId}
-          state={remoteBooksState}
-          emptyCopy={remoteBooksEmptyCopy}
-          errorCopy={remoteBooksErrorCopy}
-          onToggle={onToggleRemoteBooks}
-          onRetry={onRetryRemoteBooks}
-        />
-      ) : null}
+      <CloudSummaryPanel
+        state={cloudSummaryState}
+        emptyCopy={cloudSummaryEmptyCopy}
+        errorCopy={cloudSummaryErrorCopy}
+        onRetry={onRetryCloudSummary}
+      />
     </div>
   );
 }

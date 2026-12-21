@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AppSettingsSchema,
+  CloudSummaryResultSchema,
   DEFAULT_APP_SETTINGS,
   GoogleDriveConnectErrorReasonSchema,
   GoogleDriveConnectPhaseSchema,
@@ -9,7 +10,6 @@ import {
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
   PartialAppSettingsSchema,
-  RemoteBooksResultSchema,
   SYNC_ENTITY_NAMES,
   SYNC_SNAPSHOT_FORMAT_VERSION,
   SyncBookCollectionRecordSchema,
@@ -1102,15 +1102,15 @@ describe("Sync state, folder, and storage settings contracts", () => {
     );
   });
 
-  it("validates read-only Remote Books results and error reasons", () => {
+  it("validates read-only Cloud Summary results and error reasons", () => {
     expect(
-      RemoteBooksResultSchema.parse({
-        status: "listed",
-        books: [{ title: "Middlemarch", author: "George Eliot" }],
+      CloudSummaryResultSchema.parse({
+        status: "ready",
+        summary: { books: 2, voices: 1 },
       }),
     ).toEqual({
-      status: "listed",
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+      status: "ready",
+      summary: { books: 2, voices: 1 },
     });
     for (const reason of [
       "disconnected",
@@ -1122,29 +1122,27 @@ describe("Sync state, folder, and storage settings contracts", () => {
       "corrupt",
       "error",
     ] as const) {
-      expect(RemoteBooksResultSchema.parse({ status: "error", reason })).toEqual({
+      expect(CloudSummaryResultSchema.parse({ status: "error", reason })).toEqual({
         status: "error",
         reason,
       });
     }
-    expect(
-      RemoteBooksResultSchema.safeParse({
-        status: "listed",
-        books: [{ title: "", author: "George Eliot" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      RemoteBooksResultSchema.safeParse({
-        status: "listed",
-        books: [
-          {
-            title: "Middlemarch",
-            author: "George Eliot",
-            path: "Tranquility/devices/device-a.json",
-          },
-        ],
-      }).success,
-    ).toBe(false);
+    for (const invalid of [
+      { status: "ready", summary: { books: -1, voices: 0 } },
+      { status: "ready", summary: { books: 1.5, voices: 0 } },
+      { status: "ready", summary: { books: 1 } },
+      {
+        status: "ready",
+        summary: { books: 1, voices: 0, blobs: 3 },
+      },
+      {
+        status: "ready",
+        summary: { books: 1, voices: 0 },
+        devices: ["device-a"],
+      },
+    ]) {
+      expect(CloudSummaryResultSchema.safeParse(invalid).success).toBe(false);
+    }
   });
 
   it("recognizes connected iCloud Drive folder paths by the CloudDocs container", () => {
@@ -1171,7 +1169,7 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
     expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
     expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
-    expect(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS).toBe("tranquility:sync:list-remote-books");
+    expect(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY).toBe("tranquility:sync:get-cloud-summary");
     expect(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS).toBe("tranquility:sync:open-icloud-settings");
   });
 });

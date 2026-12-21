@@ -1,17 +1,19 @@
 import { dirname, join } from "node:path";
-import type { SyncBookRecord, SyncRecords } from "@tranquility/shared";
+import type { SyncBookRecord, SyncCustomVoiceRecord, SyncRecords } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
-import { FolderRemoteBooksLister } from "../src/main/core/folder-remote-books.js";
+import { FolderCloudSummaryReader } from "../src/main/core/folder-cloud-summary.js";
 import {
   type ProviderFileStats,
   type ProviderFileSystem,
   ProviderFsError,
 } from "../src/main/core/provider-file-system.js";
 import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
+import { makeVoice } from "./helpers/sync-snapshot-fixtures.js";
 
 const ROOT = "/Volumes/Sync/Tranquility";
 const DEVICES_DIR = join(ROOT, "Tranquility", "devices");
 const EPUBS_DIR = join(ROOT, "Tranquility", "blobs", "epubs");
+const VOICES_DIR = join(ROOT, "Tranquility", "blobs", "voices");
 
 type FsMethod = keyof ProviderFileSystem;
 
@@ -181,6 +183,7 @@ function emptyRecords(): SyncRecords {
     pronunciationEntries: [],
     narrationSettings: [],
     spokenPlaces: [],
+    voices: [],
   };
 }
 
@@ -230,50 +233,89 @@ function makeBook(
   };
 }
 
-function snapshotText(deviceId: string, books: SyncBookRecord[]): string {
+function snapshotText(
+  deviceId: string,
+  books: SyncBookRecord[],
+  voices: SyncCustomVoiceRecord[] = [],
+): string {
   return serializeSyncSnapshot({
     writerDeviceId: deviceId,
     appVersion: "0.1.0",
     exportedAt: "2026-12-20T04:00:00.000Z",
-    records: { ...emptyRecords(), books },
+    records: { ...emptyRecords(), books, voices },
   });
 }
 
-describe("FolderRemoteBooksLister", () => {
-  it("merges active books deterministically without writes or internal details", async () => {
+describe("FolderCloudSummaryReader", () => {
+  it("merges active book and voice totals without writes or internal details", async () => {
     const fs = new FakeFolderFs();
     fs.seedRoot();
     fs.seedFile(
       join(DEVICES_DIR, "device-a.json"),
-      snapshotText("device-a", [
-        makeBook("book-1", "Middlemarch", "George Eliot", {
-          updatedAt: "2026-12-10T00:00:00.000Z",
-        }),
-        makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
-        makeBook("book-3", "Deleted Book", "Someone", {
-          updatedAt: "2026-12-09T00:00:00.000Z",
-        }),
-      ]),
+      snapshotText(
+        "device-a",
+        [
+          makeBook("book-1", "Middlemarch", "George Eliot", {
+            updatedAt: "2026-12-10T00:00:00.000Z",
+          }),
+          makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
+          makeBook("book-3", "Deleted Book", "Someone", {
+            updatedAt: "2026-12-09T00:00:00.000Z",
+          }),
+        ],
+        [
+          makeVoice({
+            id: "voice-1",
+            deviceId: "device-a",
+            updatedAt: "2026-12-10T00:00:00.000Z",
+          }),
+          makeVoice({
+            id: "voice-2",
+            deviceId: "device-a",
+            updatedAt: "2026-12-11T00:00:00.000Z",
+            deletedAt: "2026-12-11T00:00:00.000Z",
+          }),
+        ],
+      ),
     );
     fs.seedFile(
       join(DEVICES_DIR, "device-b.json"),
-      snapshotText("device-b", [
-        makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
-          deviceId: "device-b",
-          updatedAt: "2026-12-15T00:00:00.000Z",
-        }),
-        makeBook("book-3", "Deleted Book", "Someone", {
-          deviceId: "device-b",
-          updatedAt: "2026-12-11T00:00:00.000Z",
-          deletedAt: "2026-12-11T00:00:00.000Z",
-        }),
-        makeBook("book-4", "Emma", "Jane Austen", {
-          deviceId: "device-b",
-          updatedAt: "2026-12-12T00:00:00.000Z",
-        }),
-      ]),
+      snapshotText(
+        "device-b",
+        [
+          makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
+            deviceId: "device-b",
+            updatedAt: "2026-12-15T00:00:00.000Z",
+          }),
+          makeBook("book-3", "Deleted Book", "Someone", {
+            deviceId: "device-b",
+            updatedAt: "2026-12-11T00:00:00.000Z",
+            deletedAt: "2026-12-11T00:00:00.000Z",
+          }),
+          makeBook("book-4", "Emma", "Jane Austen", {
+            deviceId: "device-b",
+            updatedAt: "2026-12-12T00:00:00.000Z",
+          }),
+        ],
+        [
+          makeVoice({
+            id: "voice-1",
+            name: "Updated Voice",
+            deviceId: "device-b",
+            updatedAt: "2026-12-15T00:00:00.000Z",
+          }),
+          makeVoice({
+            id: "voice-2",
+            deviceId: "device-b",
+            updatedAt: "2026-12-12T00:00:00.000Z",
+            deletedAt: "2026-12-12T00:00:00.000Z",
+          }),
+          makeVoice({ id: "voice-3", deviceId: "device-b" }),
+        ],
+      ),
     );
-    fs.seedFile(join(EPUBS_DIR, `${"b".repeat(64)}.epub`), "orphan blob");
+    fs.seedFile(join(EPUBS_DIR, `${"b".repeat(64)}.epub`), "orphan book blob");
+    fs.seedFile(join(VOICES_DIR, `${"c".repeat(64)}.wav`), "orphan voice blob");
     fs.seedFile(join(DEVICES_DIR, "notes.txt"), "unrelated");
     fs.seedFile(join(DEVICES_DIR, "device-bad.json"), "not json");
     fs.seedFile(join(DEVICES_DIR, "device-empty.json"), "{}");
@@ -290,20 +332,17 @@ describe("FolderRemoteBooksLister", () => {
     future.formatVersion = 99;
     fs.seedFile(join(DEVICES_DIR, "device-future.json"), JSON.stringify(future));
 
-    const lister = new FolderRemoteBooksLister({
+    const lister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs,
       isConnected: () => true,
     });
 
-    const result = await lister.listBooks();
+    const result = await lister.getSummary();
 
     expect(result).toEqual({
-      status: "listed",
-      books: [
-        { title: "Emma", author: "Jane Austen" },
-        { title: "Middlemarch: A Study", author: "George Eliot" },
-      ],
+      status: "ready",
+      summary: { books: 3, voices: 2 },
     });
     const serialized = JSON.stringify(result);
     for (const hidden of [
@@ -315,7 +354,10 @@ describe("FolderRemoteBooksLister", () => {
       ".json",
       "epub",
       ".epub",
+      "wav",
+      ".wav",
       "b".repeat(64),
+      "c".repeat(64),
     ]) {
       expect(serialized).not.toContain(hidden);
     }
@@ -326,12 +368,12 @@ describe("FolderRemoteBooksLister", () => {
 
   it("reports the connected root folder as unavailable and returns a calm empty list when only Tranquility or devices is missing", async () => {
     const missingRoot = new FakeFolderFs();
-    const missingRootLister = new FolderRemoteBooksLister({
+    const missingRootLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: missingRoot,
       isConnected: () => true,
     });
-    await expect(missingRootLister.listBooks()).resolves.toEqual({
+    await expect(missingRootLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "offline",
     });
@@ -339,42 +381,42 @@ describe("FolderRemoteBooksLister", () => {
 
     const missingTranquility = new FakeFolderFs();
     missingTranquility.seedRoot();
-    const missingTranquilityLister = new FolderRemoteBooksLister({
+    const missingTranquilityLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: missingTranquility,
       isConnected: () => true,
     });
-    await expect(missingTranquilityLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+    await expect(missingTranquilityLister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 0, voices: 0 },
     });
     missingTranquility.assertReadOnly();
 
     const missingDevices = new FakeFolderFs();
     missingDevices.seedRoot();
     missingDevices.seedDir(join(ROOT, "Tranquility"));
-    const missingDevicesLister = new FolderRemoteBooksLister({
+    const missingDevicesLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: missingDevices,
       isConnected: () => true,
     });
-    await expect(missingDevicesLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+    await expect(missingDevicesLister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 0, voices: 0 },
     });
     missingDevices.assertReadOnly();
 
     const emptyDevices = new FakeFolderFs();
     emptyDevices.seedRoot();
     emptyDevices.seedDir(DEVICES_DIR);
-    const emptyDevicesLister = new FolderRemoteBooksLister({
+    const emptyDevicesLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: emptyDevices,
       isConnected: () => true,
     });
-    await expect(emptyDevicesLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+    await expect(emptyDevicesLister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 0, voices: 0 },
     });
     emptyDevices.assertReadOnly();
   });
@@ -392,12 +434,12 @@ describe("FolderRemoteBooksLister", () => {
       const fs = new FakeFolderFs();
       fs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
       fs.failNext(testCase.method, testCase.error);
-      const lister = new FolderRemoteBooksLister({
+      const lister = new FolderCloudSummaryReader({
         folderPath: ROOT,
         fs,
         isConnected: () => true,
       });
-      await expect(lister.listBooks()).resolves.toEqual({
+      await expect(lister.getSummary()).resolves.toEqual({
         status: "error",
         reason: testCase.reason,
       });
@@ -408,12 +450,12 @@ describe("FolderRemoteBooksLister", () => {
       const fs = new FakeFolderFs();
       fs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
       fs.failNext("readFile", testCase.error);
-      const lister = new FolderRemoteBooksLister({
+      const lister = new FolderCloudSummaryReader({
         folderPath: ROOT,
         fs,
         isConnected: () => true,
       });
-      await expect(lister.listBooks()).resolves.toEqual({
+      await expect(lister.getSummary()).resolves.toEqual({
         status: "error",
         reason: testCase.reason,
       });
@@ -422,12 +464,12 @@ describe("FolderRemoteBooksLister", () => {
 
     const rootFile = new FakeFolderFs();
     rootFile.seedFile(ROOT, "not a folder");
-    const rootFileLister = new FolderRemoteBooksLister({
+    const rootFileLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: rootFile,
       isConnected: () => true,
     });
-    await expect(rootFileLister.listBooks()).resolves.toEqual({
+    await expect(rootFileLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "error",
     });
@@ -435,12 +477,12 @@ describe("FolderRemoteBooksLister", () => {
 
     const symlinkRoot = new FakeFolderFs();
     symlinkRoot.seedSymlink(ROOT);
-    const symlinkRootLister = new FolderRemoteBooksLister({
+    const symlinkRootLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: symlinkRoot,
       isConnected: () => true,
     });
-    await expect(symlinkRootLister.listBooks()).resolves.toEqual({
+    await expect(symlinkRootLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "error",
     });
@@ -449,25 +491,25 @@ describe("FolderRemoteBooksLister", () => {
     const timedOut = new FakeFolderFs();
     timedOut.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
     timedOut.hooks.onReadFile = () => new Promise<void>(() => {});
-    const timedOutLister = new FolderRemoteBooksLister({
+    const timedOutLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: timedOut,
       isConnected: () => true,
       operationTimeoutMs: 15,
     });
-    await expect(timedOutLister.listBooks()).resolves.toEqual({
+    await expect(timedOutLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "timeout",
     });
     timedOut.assertReadOnly();
 
     const disconnectedFs = new FakeFolderFs();
-    const disconnected = new FolderRemoteBooksLister({
+    const disconnected = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: disconnectedFs,
       isConnected: () => false,
     });
-    await expect(disconnected.listBooks()).resolves.toEqual({
+    await expect(disconnected.getSummary()).resolves.toEqual({
       status: "error",
       reason: "disconnected",
     });
@@ -478,12 +520,12 @@ describe("FolderRemoteBooksLister", () => {
     const cancelledFs = new FakeFolderFs();
     const controller = new AbortController();
     controller.abort();
-    const cancelled = new FolderRemoteBooksLister({
+    const cancelled = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: cancelledFs,
       isConnected: () => true,
     });
-    await expect(cancelled.listBooks({ signal: controller.signal })).resolves.toEqual({
+    await expect(cancelled.getSummary({ signal: controller.signal })).resolves.toEqual({
       status: "error",
       reason: "cancelled",
     });
@@ -495,12 +537,12 @@ describe("FolderRemoteBooksLister", () => {
     abortingFs.hooks.onReadFile = () => {
       abortController.abort();
     };
-    const aborting = new FolderRemoteBooksLister({
+    const aborting = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: abortingFs,
       isConnected: () => true,
     });
-    await expect(aborting.listBooks({ signal: abortController.signal })).resolves.toEqual({
+    await expect(aborting.getSummary({ signal: abortController.signal })).resolves.toEqual({
       status: "error",
       reason: "cancelled",
     });
@@ -512,12 +554,12 @@ describe("FolderRemoteBooksLister", () => {
     disconnectingFs.hooks.onReadFile = () => {
       connected = false;
     };
-    const disconnecting = new FolderRemoteBooksLister({
+    const disconnecting = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: disconnectingFs,
       isConnected: () => connected,
     });
-    await expect(disconnecting.listBooks()).resolves.toEqual({
+    await expect(disconnecting.getSummary()).resolves.toEqual({
       status: "error",
       reason: "disconnected",
     });
@@ -545,27 +587,27 @@ describe("FolderRemoteBooksLister", () => {
         makeBook("book-3", "Persuasion", "Jane Austen", { deviceId: "device-b" }),
       ]),
     );
-    const lister = new FolderRemoteBooksLister({
+    const lister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs,
       isConnected: () => true,
     });
 
-    await expect(lister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [{ title: "Persuasion", author: "Jane Austen" }],
+    await expect(lister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 1, voices: 0 },
     });
     fs.assertReadOnly();
 
     const onlyCorrupt = new FakeFolderFs();
     onlyCorrupt.seedRoot();
     onlyCorrupt.seedFile(join(DEVICES_DIR, "device-a.json"), "{not valid json");
-    const onlyCorruptLister = new FolderRemoteBooksLister({
+    const onlyCorruptLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: onlyCorrupt,
       isConnected: () => true,
     });
-    await expect(onlyCorruptLister.listBooks()).resolves.toEqual({
+    await expect(onlyCorruptLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "corrupt",
     });
@@ -581,12 +623,12 @@ describe("FolderRemoteBooksLister", () => {
     const future = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
     future.formatVersion = 99;
     noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-future.json"), JSON.stringify(future));
-    const noReadableSnapshotsLister = new FolderRemoteBooksLister({
+    const noReadableSnapshotsLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: noReadableSnapshots,
       isConnected: () => true,
     });
-    await expect(noReadableSnapshotsLister.listBooks()).resolves.toEqual({
+    await expect(noReadableSnapshotsLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "corrupt",
     });

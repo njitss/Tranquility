@@ -2,6 +2,7 @@ import type {
   AppRoute,
   AppSettings,
   CancelModelDownloadRequest,
+  CloudSummaryResult,
   CreateCustomVoiceRequest,
   DeleteModelCacheRequest,
   DesktopAppState,
@@ -17,7 +18,6 @@ import type {
   ReadAloudChapterBoundaryRequest,
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
-  RemoteBooksResult,
   SetReadAloudSleepTimerRequest,
   SettingsSection,
   SyncStateSnapshot,
@@ -148,8 +148,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT),
   onGoogleDriveConnectPhaseChanged: (listener: (phase: GoogleDriveConnectPhase) => void) =>
     subscribeChannel(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED, listener),
-  listRemoteBooks: (): Promise<RemoteBooksResult> =>
-    ipcRenderer.invoke(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS),
+  getCloudSummary: (): Promise<CloudSummaryResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY),
   disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
   setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
   syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),

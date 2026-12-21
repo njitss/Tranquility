@@ -1,20 +1,27 @@
-import { type RemoteBooksResult, type SyncBookRecord, type SyncRecords } from "@tranquility/shared";
+import {
+  type CloudSummaryResult,
+  type SyncBookRecord,
+  type SyncCustomVoiceRecord,
+  type SyncRecords,
+} from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   GOOGLE_DRIVE_FOLDER_MIME_TYPE,
   GoogleDriveApiClient,
   GoogleDriveApiError,
 } from "../src/main/core/google-drive-api.js";
+import { GoogleDriveCloudSummaryReader } from "../src/main/core/google-drive-cloud-summary.js";
 import {
   GoogleDriveAccessTokenError,
   type GoogleDriveAccessTokenErrorCode,
 } from "../src/main/core/google-drive-oauth.js";
-import { GoogleDriveRemoteBooksLister } from "../src/main/core/google-drive-remote-books.js";
 import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
 import { FakeGoogleDriveClient } from "./helpers/fake-google-drive.js";
+import { legacyV5SnapshotRecords, makeVoice } from "./helpers/sync-snapshot-fixtures.js";
 
 const DEVICES_PATH = ["Tranquility", "devices"];
 const EPUBS_PATH = ["Tranquility", "blobs", "epubs"];
+const VOICES_PATH = ["Tranquility", "blobs", "voices"];
 
 function emptyRecords(): SyncRecords {
   return {
@@ -28,6 +35,7 @@ function emptyRecords(): SyncRecords {
     pronunciationEntries: [],
     narrationSettings: [],
     spokenPlaces: [],
+    voices: [],
   };
 }
 
@@ -77,8 +85,12 @@ function makeBook(
   };
 }
 
-function snapshotText(deviceId: string, books: SyncBookRecord[]): string {
-  const records = { ...emptyRecords(), books };
+function snapshotText(
+  deviceId: string,
+  books: SyncBookRecord[],
+  voices: SyncCustomVoiceRecord[] = [],
+): string {
+  const records = { ...emptyRecords(), books, voices };
   return serializeSyncSnapshot({
     writerDeviceId: deviceId,
     appVersion: "0.1.0",
@@ -87,57 +99,90 @@ function snapshotText(deviceId: string, books: SyncBookRecord[]): string {
   });
 }
 
-describe("GoogleDriveRemoteBooksLister", () => {
-  it("merges active books deterministically across remote snapshots without writes or internal details", async () => {
+describe("GoogleDriveCloudSummaryReader", () => {
+  it("merges active book and voice totals across remote snapshots without writes or internal details", async () => {
     const client = new FakeGoogleDriveClient();
     client.seedFile(
       DEVICES_PATH,
       "device-a.json",
-      snapshotText("device-a", [
-        makeBook("book-1", "Middlemarch", "George Eliot", {
-          updatedAt: "2026-12-10T00:00:00.000Z",
-        }),
-        makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
-        makeBook("book-3", "Deleted Book", "Someone", {
-          deviceId: "device-a",
-          updatedAt: "2026-12-11T00:00:00.000Z",
-          deletedAt: "2026-12-11T00:00:00.000Z",
-        }),
-      ]),
+      snapshotText(
+        "device-a",
+        [
+          makeBook("book-1", "Middlemarch", "George Eliot", {
+            updatedAt: "2026-12-10T00:00:00.000Z",
+          }),
+          makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
+          makeBook("book-3", "Deleted Book", "Someone", {
+            deviceId: "device-a",
+            updatedAt: "2026-12-11T00:00:00.000Z",
+            deletedAt: "2026-12-11T00:00:00.000Z",
+          }),
+        ],
+        [
+          makeVoice({
+            id: "voice-1",
+            deviceId: "device-a",
+            updatedAt: "2026-12-10T00:00:00.000Z",
+          }),
+          makeVoice({
+            id: "voice-2",
+            deviceId: "device-a",
+            updatedAt: "2026-12-11T00:00:00.000Z",
+            deletedAt: "2026-12-11T00:00:00.000Z",
+          }),
+        ],
+      ),
     );
     client.seedFile(
       DEVICES_PATH,
       "device-b.json",
-      snapshotText("device-b", [
-        makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
-          deviceId: "device-b",
-          updatedAt: "2026-12-15T00:00:00.000Z",
-        }),
-      ]),
+      snapshotText(
+        "device-b",
+        [
+          makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
+            deviceId: "device-b",
+            updatedAt: "2026-12-15T00:00:00.000Z",
+          }),
+        ],
+        [
+          makeVoice({
+            id: "voice-1",
+            name: "Updated Voice",
+            deviceId: "device-b",
+            updatedAt: "2026-12-15T00:00:00.000Z",
+          }),
+          makeVoice({ id: "voice-3", deviceId: "device-b" }),
+        ],
+      ),
     );
-    client.seedFile(EPUBS_PATH, `${"b".repeat(64)}.epub`, "orphan blob");
+    client.seedFile(EPUBS_PATH, `${"b".repeat(64)}.epub`, "orphan book blob");
+    client.seedFile(VOICES_PATH, `${"c".repeat(64)}.wav`, "orphan voice blob");
     client.seedFile(DEVICES_PATH, "notes.txt", "unrelated");
     client.seedFile(DEVICES_PATH, "device-bad.json", "not json");
-    const lister = new GoogleDriveRemoteBooksLister({
+    const lister = new GoogleDriveCloudSummaryReader({
       client,
       isConnected: () => true,
     });
 
-    const result = await lister.listBooks();
+    const result = await lister.getSummary();
 
     expect(result).toEqual({
-      status: "listed",
-      books: [
-        { title: "Emma", author: "Jane Austen" },
-        { title: "Middlemarch: A Study", author: "George Eliot" },
-      ],
+      status: "ready",
+      summary: { books: 2, voices: 2 },
     });
     const serialized = JSON.stringify(result);
-    expect(serialized).not.toContain("device-a");
-    expect(serialized).not.toContain("device-b");
-    expect(serialized).not.toContain("Tranquility/devices");
-    expect(serialized).not.toContain(".json");
-    expect(serialized).not.toContain("epub");
+    for (const hidden of [
+      "device-a",
+      "device-b",
+      "Tranquility/devices",
+      ".json",
+      "epub",
+      "wav",
+      "b".repeat(64),
+      "c".repeat(64),
+    ]) {
+      expect(serialized).not.toContain(hidden);
+    }
     expect(client.count("createFolder")).toBe(0);
     expect(client.count("upload")).toBe(0);
     expect(client.count("update")).toBe(0);
@@ -145,7 +190,7 @@ describe("GoogleDriveRemoteBooksLister", () => {
     expect(client.count("download")).toBe(3);
   });
 
-  it("removes duplicate title/author rows and ignores malformed snapshots and records", async () => {
+  it("counts distinct active records and ignores malformed snapshots and records", async () => {
     const client = new FakeGoogleDriveClient();
     const validBooks = [
       makeBook("book-1", "Emma", "Jane Austen", { deviceId: "device-a" }),
@@ -157,18 +202,20 @@ describe("GoogleDriveRemoteBooksLister", () => {
       appVersion: "0.1.0",
       exportedAt: "2026-12-20T04:00:00.000Z",
       records: {
-        ...emptyRecords(),
+        ...legacyV5SnapshotRecords(),
         books: [...validBooks, { id: "broken", title: "Broken" }],
       },
     });
     client.seedFile(DEVICES_PATH, "device-a.json", malformedSnapshot);
-    client.seedFile(
-      DEVICES_PATH,
-      "device-b.json",
-      snapshotText("device-b", [
-        makeBook("book-3", "Persuasion", "Jane Austen", { deviceId: "device-b" }),
-      ]),
-    );
+    const deviceBSnapshot = JSON.parse(
+      snapshotText(
+        "device-b",
+        [makeBook("book-3", "Persuasion", "Jane Austen", { deviceId: "device-b" })],
+        [makeVoice({ id: "voice-1", deviceId: "device-b" })],
+      ),
+    ) as { records: { voices: unknown[] } };
+    deviceBSnapshot.records.voices.push({ id: "broken-voice" });
+    client.seedFile(DEVICES_PATH, "device-b.json", JSON.stringify(deviceBSnapshot));
     const wrongWriter = JSON.parse(snapshotText("device-b", [])) as {
       records: SyncRecords;
     };
@@ -182,17 +229,14 @@ describe("GoogleDriveRemoteBooksLister", () => {
     const futureSnapshot = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
     futureSnapshot.formatVersion = 99;
     client.seedFile(DEVICES_PATH, "device-future.json", JSON.stringify(futureSnapshot));
-    const lister = new GoogleDriveRemoteBooksLister({
+    const lister = new GoogleDriveCloudSummaryReader({
       client,
       isConnected: () => true,
     });
 
-    await expect(lister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [
-        { title: "Emma", author: "Jane Austen" },
-        { title: "Persuasion", author: "Jane Austen" },
-      ],
+    await expect(lister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 3, voices: 1 },
     });
     expect(client.count("createFolder")).toBe(0);
     expect(client.count("upload")).toBe(0);
@@ -207,11 +251,11 @@ describe("GoogleDriveRemoteBooksLister", () => {
     >;
     onlyCorruptFuture.formatVersion = 99;
     onlyCorrupt.seedFile(DEVICES_PATH, "device-future.json", JSON.stringify(onlyCorruptFuture));
-    const onlyCorruptLister = new GoogleDriveRemoteBooksLister({
+    const onlyCorruptLister = new GoogleDriveCloudSummaryReader({
       client: onlyCorrupt,
       isConnected: () => true,
     });
-    await expect(onlyCorruptLister.listBooks()).resolves.toEqual({
+    await expect(onlyCorruptLister.getSummary()).resolves.toEqual({
       status: "error",
       reason: "corrupt",
     });
@@ -222,26 +266,26 @@ describe("GoogleDriveRemoteBooksLister", () => {
 
   it("returns a calm empty list when Tranquility or devices folders are missing", async () => {
     const missingRoot = new FakeGoogleDriveClient();
-    const missingRootLister = new GoogleDriveRemoteBooksLister({
+    const missingRootLister = new GoogleDriveCloudSummaryReader({
       client: missingRoot,
       isConnected: () => true,
     });
-    await expect(missingRootLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+    await expect(missingRootLister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 0, voices: 0 },
     });
     expect(missingRoot.count("createFolder")).toBe(0);
     expect(missingRoot.count("list")).toBe(1);
 
     const missingDevices = new FakeGoogleDriveClient();
     missingDevices.seedFolderPath(["Tranquility"]);
-    const missingDevicesLister = new GoogleDriveRemoteBooksLister({
+    const missingDevicesLister = new GoogleDriveCloudSummaryReader({
       client: missingDevices,
       isConnected: () => true,
     });
-    await expect(missingDevicesLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+    await expect(missingDevicesLister.getSummary()).resolves.toEqual({
+      status: "ready",
+      summary: { books: 0, voices: 0 },
     });
     expect(missingDevices.count("createFolder")).toBe(0);
     expect(missingDevices.count("list")).toBe(2);
@@ -266,11 +310,11 @@ describe("GoogleDriveRemoteBooksLister", () => {
     for (const { error, reason } of cases) {
       const client = new FakeGoogleDriveClient();
       client.failNext("list", error as GoogleDriveApiError);
-      const lister = new GoogleDriveRemoteBooksLister({
+      const lister = new GoogleDriveCloudSummaryReader({
         client,
         isConnected: () => true,
       });
-      await expect(lister.listBooks()).resolves.toEqual({ status: "error", reason });
+      await expect(lister.getSummary()).resolves.toEqual({ status: "error", reason });
       expect(client.count("createFolder")).toBe(0);
       expect(client.count("upload")).toBe(0);
       expect(client.count("update")).toBe(0);
@@ -280,19 +324,19 @@ describe("GoogleDriveRemoteBooksLister", () => {
       const client = new FakeGoogleDriveClient();
       client.seedFile(DEVICES_PATH, "device-a.json", snapshotText("device-a", []));
       client.failNext("download", error as GoogleDriveApiError);
-      const lister = new GoogleDriveRemoteBooksLister({
+      const lister = new GoogleDriveCloudSummaryReader({
         client,
         isConnected: () => true,
       });
-      await expect(lister.listBooks()).resolves.toEqual({ status: "error", reason });
+      await expect(lister.getSummary()).resolves.toEqual({ status: "error", reason });
     }
 
     const disconnectedClient = new FakeGoogleDriveClient();
-    const disconnected = new GoogleDriveRemoteBooksLister({
+    const disconnected = new GoogleDriveCloudSummaryReader({
       client: disconnectedClient,
       isConnected: () => false,
     });
-    await expect(disconnected.listBooks()).resolves.toEqual({
+    await expect(disconnected.getSummary()).resolves.toEqual({
       status: "error",
       reason: "disconnected",
     });
@@ -303,11 +347,11 @@ describe("GoogleDriveRemoteBooksLister", () => {
     const cancelledClient = new FakeGoogleDriveClient();
     const controller = new AbortController();
     controller.abort();
-    const cancelled = new GoogleDriveRemoteBooksLister({
+    const cancelled = new GoogleDriveCloudSummaryReader({
       client: cancelledClient,
       isConnected: () => true,
     });
-    await expect(cancelled.listBooks({ signal: controller.signal })).resolves.toEqual({
+    await expect(cancelled.getSummary({ signal: controller.signal })).resolves.toEqual({
       status: "error",
       reason: "cancelled",
     });
@@ -319,11 +363,11 @@ describe("GoogleDriveRemoteBooksLister", () => {
     abortingClient.hooks.onDownload = () => {
       abortController.abort();
     };
-    const aborting = new GoogleDriveRemoteBooksLister({
+    const aborting = new GoogleDriveCloudSummaryReader({
       client: abortingClient,
       isConnected: () => true,
     });
-    await expect(aborting.listBooks({ signal: abortController.signal })).resolves.toEqual({
+    await expect(aborting.getSummary({ signal: abortController.signal })).resolves.toEqual({
       status: "error",
       reason: "cancelled",
     });
@@ -334,11 +378,11 @@ describe("GoogleDriveRemoteBooksLister", () => {
     disconnectingClient.hooks.onDownload = () => {
       connected = false;
     };
-    const disconnecting = new GoogleDriveRemoteBooksLister({
+    const disconnecting = new GoogleDriveCloudSummaryReader({
       client: disconnectingClient,
       isConnected: () => connected,
     });
-    await expect(disconnecting.listBooks()).resolves.toEqual({
+    await expect(disconnecting.getSummary()).resolves.toEqual({
       status: "error",
       reason: "disconnected",
     });
@@ -410,16 +454,16 @@ describe("GoogleDriveRemoteBooksLister", () => {
       fetch: fetchFn,
       retryDelayMs: 0,
     });
-    const lister = new GoogleDriveRemoteBooksLister({
+    const lister = new GoogleDriveCloudSummaryReader({
       client,
       isConnected: () => true,
     });
 
-    const result: RemoteBooksResult = await lister.listBooks();
+    const result: CloudSummaryResult = await lister.getSummary();
 
     expect(result).toEqual({
-      status: "listed",
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+      status: "ready",
+      summary: { books: 1, voices: 0 },
     });
     expect(JSON.stringify(result)).not.toContain(accessToken);
     expect(requests.length).toBe(4);
@@ -443,8 +487,8 @@ describe("GoogleDriveRemoteBooksLister", () => {
     for (const entry of tokenCases) {
       const client = new FakeGoogleDriveClient();
       client.failNext("list", new GoogleDriveAccessTokenError(entry.code, "token failure"));
-      const lister = new GoogleDriveRemoteBooksLister({ client, isConnected: () => true });
-      await expect(lister.listBooks()).resolves.toEqual({
+      const lister = new GoogleDriveCloudSummaryReader({ client, isConnected: () => true });
+      await expect(lister.getSummary()).resolves.toEqual({
         status: "error",
         reason: entry.reason,
       });
@@ -462,12 +506,12 @@ describe("GoogleDriveRemoteBooksLister", () => {
       fetch: fetchFn,
       retryDelayMs: 0,
     });
-    const lister = new GoogleDriveRemoteBooksLister({
+    const lister = new GoogleDriveCloudSummaryReader({
       client,
       isConnected: () => true,
     });
 
-    const result = await lister.listBooks();
+    const result = await lister.getSummary();
 
     expect(result).toEqual({ status: "error", reason: "auth" });
     expect(JSON.stringify(result)).not.toContain(accessToken);

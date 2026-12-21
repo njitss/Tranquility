@@ -64,6 +64,11 @@ describe("StorageSettings — integration", () => {
       "Disconnect",
       "Connect Google Drive",
       "Connected folder",
+      "Cloud Summary",
+      "books and voices stored in the cloud",
+      "voices stored in the cloud",
+      "stored in the cloud",
+      "Custom Voices",
       "Sync folder",
       "Sync providers",
       "iCloud",
@@ -672,7 +677,7 @@ describe("StorageSettings — integration", () => {
     expect(unsubPhase).toHaveBeenCalledTimes(1);
   });
 
-  it("wires Remote Books bridge loading and Storage search terms through SettingsView", async () => {
+  it("wires Cloud Summary bridge loading and Storage search terms through SettingsView", async () => {
     const connectedState: SyncStateSnapshot = {
       phase: "synced",
       connectedFolderPath: null,
@@ -681,13 +686,13 @@ describe("StorageSettings — integration", () => {
       pendingCount: 0,
       errorReason: null,
     };
-    const listRemoteBooks = vi.fn(async () => ({
-      status: "listed" as const,
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+    const getCloudSummary = vi.fn(async () => ({
+      status: "ready" as const,
+      summary: { books: 2, voices: 1 },
     }));
     const { bridge } = createSyncBridgeMock({
       getSyncState: vi.fn().mockResolvedValue(connectedState),
-      listRemoteBooks,
+      getCloudSummary,
     });
     render(
       <SettingsView
@@ -703,9 +708,10 @@ describe("StorageSettings — integration", () => {
     });
     const searchInput = screen.getByLabelText("Search settings");
     for (const term of [
-      "Remote Books",
-      "See books stored in the cloud",
-      "Hide books stored in the cloud",
+      "Cloud Summary",
+      "books and voices stored in the cloud",
+      "voices stored in the cloud",
+      "stored in the cloud",
     ]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("storage-section")).toBeVisible();
@@ -716,9 +722,10 @@ describe("StorageSettings — integration", () => {
     fireEvent.change(searchInput, { target: { value: "" } });
 
     const card = within(storage).getByTestId("sync-backup-card");
-    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
-    expect(await within(card).findByText("Middlemarch — George Eliot")).toBeVisible();
-    expect(listRemoteBooks).toHaveBeenCalledTimes(1);
+    expect(await within(card).findByText("2 books and 1 voice stored in the cloud")).toBeVisible();
+    expect(getCloudSummary).toHaveBeenCalledTimes(1);
+    expect(within(card).queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
   });
 
   it("enables Google Drive out of the box and starts OAuth connect without a not-configured path", async () => {

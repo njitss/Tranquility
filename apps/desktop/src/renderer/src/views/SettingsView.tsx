@@ -10,6 +10,7 @@ import {
 } from "@tranquility/design-system";
 import {
   type AppSettings,
+  type CloudSummaryResult,
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READER_FORMATTING,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
@@ -31,7 +32,6 @@ import {
   type PronunciationEntry,
   type ReaderFormatting,
   ReaderFormattingSchema,
-  type RemoteBooksResult,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
   type SyncConnectErrorReason,
@@ -95,10 +95,13 @@ const STORAGE_SEARCH_TERMS = [
   "app data folder",
   "OAuth",
   "Connected folder",
-  "Remote Books",
-  "See books stored in the cloud",
-  "Hide books stored in the cloud",
+  "Cloud Summary",
+  "books and voices stored in the cloud",
   "books stored in the cloud",
+  "voices stored in the cloud",
+  "stored in the cloud",
+  "Custom Voices",
+  "voices",
   "Sync folder",
   "Sync providers",
   "iCloud",
@@ -1803,16 +1806,16 @@ export function SettingsView({
     }
   };
 
-  const handleListRemoteBooks = async (): Promise<RemoteBooksResult> => {
-    if (!bridge || typeof bridge.listRemoteBooks !== "function") {
+  const handleGetCloudSummary = useCallback(async (): Promise<CloudSummaryResult> => {
+    if (!bridge || typeof bridge.getCloudSummary !== "function") {
       return { status: "error", reason: "error" };
     }
     try {
-      return await bridge.listRemoteBooks();
+      return await bridge.getCloudSummary();
     } catch {
       return { status: "error", reason: "error" };
     }
-  };
+  }, [bridge]);
 
   const handleExportLibraryBackup = (): Promise<LibraryBackupExportResult> => {
     if (!bridge || typeof bridge.exportLibraryBackup !== "function") {
@@ -1946,7 +1949,7 @@ export function SettingsView({
           onPrepareRestore={handlePrepareLibraryRestore}
           onConfirmRestore={handleConfirmLibraryRestore}
           onCancelRestore={handleCancelLibraryRestore}
-          onListRemoteBooks={handleListRemoteBooks}
+          onGetCloudSummary={handleGetCloudSummary}
           onOpenICloudSettings={handleOpenICloudSettings}
           onDetectSyncFolders={refreshSyncCandidates}
           searchQuery={searchQuery}

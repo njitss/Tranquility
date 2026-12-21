@@ -212,9 +212,6 @@
       },
       "theme-preview-sidebar-width": {
         "$value": "7rem"
-      },
-      "remote-books-list-max-height": {
-        "$value": "min(14rem, 40vh)"
       }
     },
     "library": {

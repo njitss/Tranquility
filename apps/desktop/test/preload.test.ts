@@ -369,9 +369,9 @@ describe("preload bridge", () => {
     await bridge?.syncNow?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_NOW);
 
-    await bridge?.listRemoteBooks?.();
+    await bridge?.getCloudSummary?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
-      IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS,
+      IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY,
     );
 
     const listener = vi.fn();

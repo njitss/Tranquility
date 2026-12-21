@@ -129,7 +129,6 @@
   --tq-layout-settings-shell-max-width: 61.25rem;
   --tq-layout-settings-shell-height: min(47.5rem, calc(100vh - 2rem));
   --tq-layout-settings-theme-preview-sidebar-width: 7rem;
-  --tq-layout-settings-remote-books-list-max-height: min(14rem, 40vh);
   --tq-layout-library-max-width: 62.5rem;
   --tq-layout-library-cover-card-max-width: 9.5rem;
   --tq-layout-home-center-max-width: 48.75rem;
