@@ -1,20 +1,12 @@
 import {
-  AlertCircle,
   AudioLines,
-  Button,
   Card,
   CloudSync,
-  Icon,
-  Input,
   Mic,
-  Modal,
   Network,
   Palette,
-  Search,
   SlidersHorizontal,
   Text,
-  X,
-  cn,
 } from "@tranquility/design-system";
 import {
   type AppSettings,
@@ -240,7 +232,6 @@ const SETTINGS_NAV_SECTIONS = [
       "Paper",
       "Warm",
       "Obsidian",
-      "Match macOS",
       "Light",
       "Dark",
       "System",

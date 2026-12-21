@@ -49,7 +49,7 @@ The visual appearance of Tranquility's windows and controls, either a built-in p
 _Avoid_: App skin, window skin, color catalog
 
 **Reader Theme**:
-The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `Match macOS`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom Reader Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom Reader Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
+The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `System`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom Reader Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom Reader Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
 _Avoid_: Page palette, book theme, reader skin
 
 **Dictation**:

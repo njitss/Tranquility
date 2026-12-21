@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Icon, cn } from "@tranquility/design-system";
+import { Button, ChevronLeft, ChevronRight, Icon, cn } from "@tranquility/design-system";
 import { useState } from "react";
 
 export interface FloatingPageNavigationProps {
@@ -54,7 +54,9 @@ export function FloatingPageNavigation({
             onMouseLeave={() => setHoveredEdge((prev) => (prev === edge ? null : prev))}
             className={cn("absolute inset-y-14 w-16 sm:w-20 z-20 flex items-center", zoneClass)}
           >
-            <button
+            <Button
+              size="unstyled"
+              variant="utility"
               type="button"
               aria-label={label}
               data-visible={isVisible ? "true" : "false"}
@@ -63,12 +65,12 @@ export function FloatingPageNavigation({
               onFocus={() => setFocusedEdge(edge)}
               onBlur={() => setFocusedEdge((prev) => (prev === edge ? null : prev))}
               className={cn(
-                "w-10 h-14 flex items-center justify-center rounded-full bg-transparent text-ink-muted hover:text-on-surface hover:bg-surface-hover/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-state-change cursor-pointer disabled:opacity-0 disabled:pointer-events-none",
+                "w-10 h-14 flex items-center justify-center rounded-full bg-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-state-change cursor-pointer disabled:opacity-0 disabled:pointer-events-none",
                 isVisible ? "opacity-85 hover:opacity-100" : "opacity-0",
               )}
             >
               <Icon icon={icon} size="xl" strokeWidth={1.5} />
-            </button>
+            </Button>
           </div>
         );
       })}

@@ -33,9 +33,13 @@ describe("createIpcLibraryRepository", () => {
     const firstBookId = books[0]?.id ?? "book-sample-1";
     expect((await repo.getBook(firstBookId))?.id).toBe(firstBookId);
 
-    const collection = await repo.createCollection({ name: "Architecture" });
+    const collection = await repo.createCollection({
+      name: "Architecture",
+      icon: { kind: "lucide", name: "building-2", color: "#3A7D44" },
+    });
     expect(collection.name).toBe("Architecture");
     expect(collection.parentId).toBeNull();
+    expect(collection.icon).toEqual({ kind: "lucide", name: "building-2", color: "#3a7d44" });
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(true);
 
     const childCollection = await repo.createCollection({
@@ -49,8 +53,14 @@ describe("createIpcLibraryRepository", () => {
     const assigned = await repo.assignBookToCollection(firstBookId, collection.id);
     expect(assigned.collectionIds).toContain(collection.id);
 
-    const renamed = await repo.renameCollection(collection.id, { name: "Architecture & Space" });
+    const renamed = await repo.updateCollection(collection.id, {
+      name: "Architecture & Space",
+      icon: { kind: "emoji", emoji: "🏛️" },
+    });
     expect(renamed.name).toBe("Architecture & Space");
+    expect(renamed.icon).toEqual({ kind: "emoji", emoji: "🏛️" });
+    const iconCleared = await repo.updateCollection(collection.id, { icon: null });
+    expect(iconCleared.icon).toBeNull();
     const unassigned = await repo.unassignBookFromCollection(firstBookId, collection.id);
     expect(unassigned.collectionIds).not.toContain(collection.id);
 
@@ -130,8 +140,8 @@ describe("createIpcLibraryRepository", () => {
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(32);
-    expect(emittedEvents.length).toBe(21);
+    expect(libraryCall).toHaveBeenCalledTimes(33);
+    expect(emittedEvents.length).toBe(22);
   });
 
   it("assigns and unassigns book batches atomically over IPC with one Library change event each", async () => {
