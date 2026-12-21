@@ -11,12 +11,45 @@ import {
   cn,
   searchLucideCatalogIconNames,
 } from "@tranquility/design-system";
-import { type CollectionIcon, normalizeHexColor } from "@tranquility/shared";
+import {
+  CollectionEmojiIconSchema,
+  type CollectionIcon,
+  normalizeHexColor,
+} from "@tranquility/shared";
 import { useMemo, useRef, useState } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "./CollectionIcon.js";
 
 const LUCIDE_PAGE_SIZE = 48;
+type PickerTab = "lucide" | "emoji";
+
 export const COLLECTION_ICON_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44.";
+export const COLLECTION_ICON_EMOJI_ERROR = "Enter a single emoji.";
+export const COMMON_COLLECTION_EMOJIS = [
+  "📚",
+  "📖",
+  "📝",
+  "⭐",
+  "🌟",
+  "❤️",
+  "✨",
+  "🎨",
+  "🎵",
+  "🏠",
+  "💡",
+  "🌿",
+  "🌙",
+  "☀️",
+  "🔖",
+  "🧠",
+  "✈️",
+  "🎯",
+  "🛠️",
+  "📷",
+  "🎮",
+  "🍎",
+  "☕",
+  "🌊",
+] as const;
 
 function initialHexDraft(icon: CollectionIcon | null, primaryColor: string): string {
   const color = icon?.kind === "lucide" ? icon.color : null;
@@ -32,7 +65,7 @@ export interface CollectionIconPickerModalProps {
 }
 
 /**
- * Icon picker dialog for a Collection. This slice exposes the searchable Lucide catalog.
+ * Icon picker dialog for a Collection with Lucide and Emoji tabs.
  */
 export function CollectionIconPickerModal({
   collectionName,
@@ -41,12 +74,23 @@ export function CollectionIconPickerModal({
   onApply,
   onClose,
 }: CollectionIconPickerModalProps) {
+  const [activeTab, setActiveTab] = useState<PickerTab>(
+    icon?.kind === "emoji" ? "emoji" : "lucide",
+  );
   const [draft, setDraft] = useState<CollectionIcon | null>(icon);
+  const [lucideName, setLucideName] = useState<string | null>(
+    icon?.kind === "lucide" ? icon.name : null,
+  );
   const [lucideColor, setLucideColor] = useState<string | null>(
     icon?.kind === "lucide" ? icon.color : null,
   );
+  const [emojiDraft, setEmojiDraft] = useState<string | null>(
+    icon?.kind === "emoji" ? icon.emoji : null,
+  );
+  const [emojiInput, setEmojiInput] = useState(icon?.kind === "emoji" ? icon.emoji : "");
   const [hexDraft, setHexDraft] = useState(() => initialHexDraft(icon, primaryColor));
   const [hexError, setHexError] = useState<string | null>(null);
+  const [emojiError, setEmojiError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [resultPage, setResultPage] = useState(0);
   const [applying, setApplying] = useState(false);
@@ -57,14 +101,29 @@ export function CollectionIconPickerModal({
   const currentPage = Math.min(resultPage, pageCount - 1);
   const pageStart = currentPage * LUCIDE_PAGE_SIZE;
   const visibleNames = matchingNames.slice(pageStart, pageStart + LUCIDE_PAGE_SIZE);
-  const selectedLucideName = draft?.kind === "lucide" ? draft.name : null;
   const resolvedSwatchColor = (lucideColor ?? primaryColor).toLowerCase();
+  const applyDisabled =
+    applying || (activeTab === "lucide" ? hexError !== null : emojiError !== null);
 
   const setDraftLucideColor = (nextColor: string | null) => {
     setLucideColor(nextColor);
     setDraft((previous) =>
       previous?.kind === "lucide" ? { ...previous, color: nextColor } : previous,
     );
+  };
+
+  const handleTabChange = (nextTab: PickerTab) => {
+    if (nextTab === activeTab) {
+      return;
+    }
+    setActiveTab(nextTab);
+    if (nextTab === "lucide") {
+      if (lucideName !== null) {
+        setDraft({ kind: "lucide", name: lucideName, color: lucideColor });
+      }
+    } else if (emojiDraft !== null) {
+      setDraft({ kind: "emoji", emoji: emojiDraft });
+    }
   };
 
   const handleColorHexChange = (rawValue: string) => {
@@ -100,15 +159,42 @@ export function CollectionIconPickerModal({
     }
   };
 
+  const handleEmojiSelect = (emoji: string) => {
+    setEmojiInput(emoji);
+    setEmojiDraft(emoji);
+    setEmojiError(null);
+    setDraft({ kind: "emoji", emoji });
+  };
+
+  const handleEmojiInputChange = (rawValue: string) => {
+    setEmojiInput(rawValue);
+    if (rawValue.trim() === "") {
+      setEmojiError(null);
+      return;
+    }
+    const parsed = CollectionEmojiIconSchema.safeParse({ kind: "emoji", emoji: rawValue });
+    if (!parsed.success) {
+      setEmojiError(COLLECTION_ICON_EMOJI_ERROR);
+      return;
+    }
+    setEmojiError(null);
+    setEmojiDraft(parsed.data.emoji);
+    setDraft({ kind: "emoji", emoji: parsed.data.emoji });
+  };
+
   const handleRemoveIcon = () => {
     setDraft(null);
+    setLucideName(null);
     setLucideColor(null);
+    setEmojiDraft(null);
+    setEmojiInput("");
     setHexDraft(primaryColor.toUpperCase());
     setHexError(null);
+    setEmojiError(null);
   };
 
   const handleApply = async () => {
-    if (applying || hexError !== null) {
+    if (applyDisabled) {
       return;
     }
     setApplying(true);
@@ -176,9 +262,14 @@ export function CollectionIconPickerModal({
         </Button>
       </div>
 
-      <Tabs defaultValue="lucide" className="gap-gutter-sm">
+      <Tabs
+        value={activeTab}
+        onValueChange={(nextValue) => handleTabChange(nextValue === "emoji" ? "emoji" : "lucide")}
+        className="gap-gutter-sm"
+      >
         <TabList aria-label="Icon type">
           <Tab value="lucide">Lucide</Tab>
+          <Tab value="emoji">Emoji</Tab>
         </TabList>
         <TabPanel value="lucide" className="flex flex-col gap-gutter-sm">
           <div className="flex items-center justify-between gap-gutter-sm">
@@ -232,7 +323,7 @@ export function CollectionIconPickerModal({
             className="m-0 grid min-w-0 max-h-64 grid-cols-6 gap-1.5 overflow-y-auto border-0 p-1"
           >
             {visibleNames.map((name) => {
-              const selected = selectedLucideName === name;
+              const selected = draft?.kind === "lucide" && draft.name === name;
               return (
                 <button
                   key={name}
@@ -240,7 +331,10 @@ export function CollectionIconPickerModal({
                   aria-label={`Select Lucide icon ${name}`}
                   aria-pressed={selected}
                   title={name}
-                  onClick={() => setDraft({ kind: "lucide", name, color: lucideColor })}
+                  onClick={() => {
+                    setLucideName(name);
+                    setDraft({ kind: "lucide", name, color: lucideColor });
+                  }}
                   disabled={applying}
                   className={cn(
                     "h-10 w-full rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
@@ -292,6 +386,45 @@ export function CollectionIconPickerModal({
             </div>
           )}
         </TabPanel>
+        <TabPanel value="emoji" className="flex flex-col gap-gutter-sm">
+          <fieldset
+            aria-label="Common emoji"
+            className="m-0 grid min-w-0 max-h-40 grid-cols-8 gap-1.5 overflow-y-auto border-0 p-1"
+          >
+            {COMMON_COLLECTION_EMOJIS.map((emoji) => {
+              const selected = draft?.kind === "emoji" && draft.emoji === emoji;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-label={`Select emoji ${emoji}`}
+                  aria-pressed={selected}
+                  title={emoji}
+                  onClick={() => handleEmojiSelect(emoji)}
+                  disabled={applying}
+                  className={cn(
+                    "h-9 w-full rounded-default inline-flex items-center justify-center text-lg leading-none text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
+                    selected && "bg-primary/10 ring-1 ring-primary/40",
+                  )}
+                >
+                  {emoji}
+                </button>
+              );
+            })}
+          </fieldset>
+          <Input
+            aria-label="Custom emoji"
+            placeholder="Type or paste an emoji"
+            value={emojiInput}
+            onChange={(event) => handleEmojiInputChange(event.target.value)}
+            disabled={applying}
+          />
+          {emojiError ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {emojiError}
+            </p>
+          ) : null}
+        </TabPanel>
       </Tabs>
 
       <div className="flex items-center justify-end gap-gutter-xs">
@@ -303,7 +436,7 @@ export function CollectionIconPickerModal({
           variant="primary"
           size="sm"
           onClick={() => void handleApply()}
-          disabled={applying || hexError !== null}
+          disabled={applyDisabled}
         >
           Apply
         </Button>

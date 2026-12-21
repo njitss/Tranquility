@@ -437,7 +437,11 @@ describe("Library backup archive core", () => {
       name: "Parent Collection",
       icon: { kind: "lucide", name: "book-heart", color: "#3A7D44" },
     });
-    const child = await repo.createCollection({ name: "Child Collection", parentId: parent.id });
+    const child = await repo.createCollection({
+      name: "Child Collection",
+      parentId: parent.id,
+      icon: { kind: "emoji", emoji: "📚" },
+    });
     await repo.createCollection({ name: "Grandchild Collection", parentId: child.id });
     await repo.deleteCollection(child.id);
     const customPalette = await repo.createHighlightPaletteEntry({
@@ -484,7 +488,10 @@ describe("Library backup archive core", () => {
       deletedAt: null,
       icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
     });
-    expect(restoredChild).toMatchObject({ parentId: parent.id });
+    expect(restoredChild).toMatchObject({
+      parentId: parent.id,
+      icon: { kind: "emoji", emoji: "📚" },
+    });
     expect(restoredChild?.deletedAt).not.toBeNull();
     const restoredGrandchild = validated.records.collections.find(
       (item) => item.name === "Grandchild Collection",
