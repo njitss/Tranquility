@@ -57,6 +57,15 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.removeBook(req.bookId),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
   },
+  removeBooks: {
+    execute: (repo, req) => repo.removeBooks(req.bookIds),
+    changeEvent: () => ({ kind: "library" }),
+  },
+  undoLastBookRemoval: {
+    execute: (repo) => repo.undoLastBookRemoval(),
+    changeEvent: (_req, result) =>
+      Array.isArray(result) && result.length > 0 ? { kind: "library" } : null,
+  },
   updateReadingProgress: {
     execute: (repo, req) => repo.updateReadingProgress(req.bookId, req.progress),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),

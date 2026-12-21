@@ -1,4 +1,4 @@
-import { Card, Text } from "@tranquility/design-system";
+import { Button, Card, Icon, Modal, Text, Trash2 } from "@tranquility/design-system";
 import type {
   Book,
   BookSortBy,
@@ -17,6 +17,13 @@ import { CollectionBreadcrumb } from "./library/CollectionBreadcrumb.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
 import { LibraryToolbar, type LibraryViewMode } from "./library/LibraryToolbar.js";
 
+export interface LibraryUndoNotice {
+  bookIds: string[];
+  count: number;
+  busy: boolean;
+  dismissed: boolean;
+}
+
 export interface LibraryViewProps {
   repository: LibraryRepository;
   activeCollectionId: string | null;
@@ -27,6 +34,8 @@ export interface LibraryViewProps {
   libraryRevision?: number;
   onBookDragStart?: (bookIds: readonly string[]) => void;
   onBookDragEnd?: () => void;
+  undoNotice?: LibraryUndoNotice | null;
+  onUndoNoticeChange?: (notice: LibraryUndoNotice | null) => void;
 }
 
 function isFocusInBookSelectionBar(): boolean {
@@ -35,6 +44,21 @@ function isFocusInBookSelectionBar(): boolean {
     activeElement instanceof Element &&
     activeElement.closest("[data-book-selection-bar='true']") !== null
   );
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target.closest("input, textarea, select")) {
+    return true;
+  }
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
+function hasOpenLibraryOverlay(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 }
 
 function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
@@ -71,6 +95,8 @@ export function LibraryView({
   libraryRevision,
   onBookDragStart,
   onBookDragEnd,
+  undoNotice: controlledUndoNotice,
+  onUndoNoticeChange,
 }: LibraryViewProps) {
   const viewModeGroupName = useId();
   const childSectionIdPrefix = useId();
@@ -88,6 +114,32 @@ export function LibraryView({
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
+  const [deleteRequest, setDeleteRequest] = useState<{
+    bookIds: string[];
+    count: number;
+    singleTitle: string | null;
+  } | null>(null);
+  const [deletingBooks, setDeletingBooks] = useState(false);
+  const [localUndoNotice, setLocalUndoNotice] = useState<LibraryUndoNotice | null>(null);
+  const undoNotice = onUndoNoticeChange ? (controlledUndoNotice ?? null) : localUndoNotice;
+  const setUndoNotice = useCallback(
+    (
+      update:
+        | LibraryUndoNotice
+        | null
+        | ((current: LibraryUndoNotice | null) => LibraryUndoNotice | null),
+    ) => {
+      if (onUndoNoticeChange) {
+        const next = typeof update === "function" ? update(controlledUndoNotice ?? null) : update;
+        onUndoNoticeChange(next);
+      } else {
+        setLocalUndoNotice(update);
+      }
+    },
+    [onUndoNoticeChange, controlledUndoNotice],
+  );
+  const undoInFlightRef = useRef(false);
+  const focusLibraryAfterDeleteRef = useRef(false);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
   const librarySectionRef = useRef<HTMLElement | null>(null);
@@ -208,7 +260,7 @@ export function LibraryView({
   }, [activeCollectionId, clearBookSelection]);
 
   useEffect(() => {
-    if (selectedBookIds.size === 0) {
+    if (selectedBookIds.size === 0 || deleteRequest) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -220,10 +272,10 @@ export function LibraryView({
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [selectedBookIds.size, handleClearBookSelection]);
+  }, [selectedBookIds.size, deleteRequest, handleClearBookSelection]);
 
   useEffect(() => {
-    if (selectedBookIds.size === 0) {
+    if (selectedBookIds.size === 0 || deleteRequest) {
       return;
     }
     const handleOutsidePointer = (event: MouseEvent) => {
@@ -242,7 +294,7 @@ export function LibraryView({
       document.removeEventListener("mousedown", handleOutsidePointer);
       document.removeEventListener("click", handleOutsidePointer);
     };
-  }, [selectedBookIds.size, clearBookSelection]);
+  }, [selectedBookIds.size, deleteRequest, clearBookSelection]);
 
   useEffect(() => {
     const unsub = window.tranquility?.onLibraryChanged?.((event) => {
@@ -255,6 +307,16 @@ export function LibraryView({
       unsub?.();
     };
   }, [loadCollections, loadBooks]);
+
+  useEffect(() => {
+    if (!undoNotice) {
+      return;
+    }
+    const activeBookIds = new Set(allBooks.map((book) => book.id));
+    if (undoNotice.bookIds.some((bookId) => activeBookIds.has(bookId))) {
+      setUndoNotice(null);
+    }
+  }, [allBooks, undoNotice, setUndoNotice]);
 
   const handleAssignCollection = async (bookId: string, collectionId: string) => {
     setFeedback(null);
@@ -381,24 +443,40 @@ export function LibraryView({
     setFeedback(null);
     try {
       await repository.removeBook(bookId);
-      setBooks((prev) => prev.filter((book) => book.id !== bookId));
-      setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
-      setSelectedBookIds((previous) => {
-        if (!previous.has(bookId)) {
-          return previous;
-        }
-        const next = new Set(previous);
-        next.delete(bookId);
-        return next;
-      });
-      await onLibraryMutated?.();
     } catch {
       setFeedback({
         tone: "error",
         badge: "Error",
         message: "Unable to remove book from Library.",
       });
+      return;
     }
+    setUndoNotice(null);
+    setBooks((prev) => prev.filter((book) => book.id !== bookId));
+    setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
+    setSelectedBookIds((previous) => {
+      if (!previous.has(bookId)) {
+        return previous;
+      }
+      const next = new Set(previous);
+      next.delete(bookId);
+      return next;
+    });
+    try {
+      await onLibraryMutated?.();
+    } catch {
+      // Library refresh is best-effort after a committed removal.
+    }
+  };
+
+  const clearUndoNoticeForRestoredBooks = (bookIds: readonly string[]) => {
+    if (bookIds.length === 0) {
+      return;
+    }
+    const restoredIds = new Set(bookIds);
+    setUndoNotice((current) =>
+      current?.bookIds.some((bookId) => restoredIds.has(bookId)) ? null : current,
+    );
   };
 
   const applyImportResults = (results: readonly ImportEpubResult[]) => {
@@ -416,6 +494,9 @@ export function LibraryView({
         setFeedback(null);
         handleOpenBook(result.book.id);
       } else if (result.status === "imported" || result.status === "restored") {
+        if (result.status === "restored") {
+          clearUndoNoticeForRestoredBooks([result.book.id]);
+        }
         setFeedback({
           tone: "info",
           badge: result.status === "restored" ? "Restored" : "Imported",
@@ -433,11 +514,13 @@ export function LibraryView({
     let duplicates = 0;
     let failed = 0;
     let firstError: string | null = null;
+    const restoredBookIds: string[] = [];
     for (const result of results) {
       if (result.status === "imported") {
         imported += 1;
       } else if (result.status === "restored") {
         restored += 1;
+        restoredBookIds.push(result.book.id);
       } else if (result.status === "duplicate") {
         duplicates += 1;
       } else if (result.status === "error") {
@@ -445,6 +528,7 @@ export function LibraryView({
         firstError ??= result.message;
       }
     }
+    clearUndoNoticeForRestoredBooks(restoredBookIds);
 
     const parts: string[] = [];
     if (imported > 0) {
@@ -665,6 +749,168 @@ export function LibraryView({
     onDragStart: handleBookDragStart,
     onDragEnd: handleBookDragEnd,
   } as const;
+  const requestDeleteBooks = useCallback(() => {
+    if (selectedBooks.length === 0) {
+      return;
+    }
+    setFeedback(null);
+    setDeleteRequest({
+      bookIds: selectedBooks.map((book) => book.id),
+      count: selectedBooks.length,
+      singleTitle: selectedBooks.length === 1 ? (selectedBooks[0]?.title ?? "book") : null,
+    });
+  }, [selectedBooks]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0 || deleteRequest) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) {
+        return;
+      }
+      if (event.key !== "Backspace" && event.key !== "Delete") {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) {
+        return;
+      }
+      if (hasOpenLibraryOverlay()) {
+        return;
+      }
+      event.preventDefault();
+      requestDeleteBooks();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedBookIds.size, deleteRequest, requestDeleteBooks]);
+
+  const handleConfirmDeleteBooks = useCallback(async () => {
+    const request = deleteRequest;
+    if (!request || deletingBooks) {
+      return;
+    }
+    setDeletingBooks(true);
+    setFeedback(null);
+    try {
+      try {
+        await repository.removeBooks(request.bookIds);
+      } catch {
+        setFeedback({
+          tone: "error",
+          badge: "Error",
+          message: "Unable to delete selected books.",
+        });
+        return;
+      }
+      const removedIds = new Set(request.bookIds);
+      setBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
+      setAllBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
+      clearBookSelection();
+      setUndoNotice({
+        bookIds: request.bookIds,
+        count: request.count,
+        busy: false,
+        dismissed: false,
+      });
+      focusLibraryAfterDeleteRef.current = true;
+      try {
+        await onLibraryMutated?.();
+      } catch {
+        // Library refresh is best-effort after a committed removal.
+      }
+    } finally {
+      setDeletingBooks(false);
+      setDeleteRequest(null);
+    }
+  }, [
+    deleteRequest,
+    deletingBooks,
+    repository,
+    clearBookSelection,
+    onLibraryMutated,
+    setUndoNotice,
+  ]);
+
+  useEffect(() => {
+    if (!focusLibraryAfterDeleteRef.current || deleteRequest || selectedBookIds.size > 0) {
+      return;
+    }
+    focusLibraryAfterDeleteRef.current = false;
+    librarySectionRef.current?.focus();
+  }, [deleteRequest, selectedBookIds.size]);
+
+  const handleUndoBookRemoval = useCallback(async () => {
+    if (!undoNotice || undoNotice.busy || undoInFlightRef.current) {
+      return;
+    }
+    undoInFlightRef.current = true;
+    setUndoNotice((current) => (current ? { ...current, busy: true } : current));
+    setFeedback(null);
+    try {
+      let restored: Book[];
+      try {
+        restored = await repository.undoLastBookRemoval();
+      } catch {
+        setUndoNotice((current) => (current ? { ...current, busy: false } : current));
+        setFeedback({
+          tone: "error",
+          badge: "Error",
+          message: "Unable to undo book removal.",
+        });
+        return;
+      }
+      if (restored.length === 0) {
+        setUndoNotice(null);
+        loadBooks(false);
+        return;
+      }
+      setUndoNotice(null);
+      loadBooks(false);
+      loadCollections();
+      try {
+        await onLibraryMutated?.();
+      } catch {
+        // Library refresh is best-effort after a committed undo.
+      }
+    } finally {
+      undoInFlightRef.current = false;
+    }
+  }, [undoNotice, repository, loadBooks, loadCollections, onLibraryMutated, setUndoNotice]);
+
+  useEffect(() => {
+    if (!undoNotice) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) {
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== "z") {
+        return;
+      }
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) {
+        return;
+      }
+      if (deleteRequest || hasOpenLibraryOverlay()) {
+        return;
+      }
+      event.preventDefault();
+      void handleUndoBookRemoval();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [undoNotice, deleteRequest, handleUndoBookRemoval]);
 
   return (
     <section
@@ -718,9 +964,25 @@ export function LibraryView({
             selectedBooks={selectedBooks}
             collections={collections}
             onClear={handleClearBookSelection}
+            onDeleteBooks={requestDeleteBooks}
             onAssignCollection={handleBulkAssignCollection}
             onUnassignCollection={handleBulkUnassignCollection}
             onCreateCollection={handleCreateCollection}
+          />
+        ) : null}
+        {undoNotice && !undoNotice.dismissed ? (
+          <LibraryNoticeBanner
+            tone="info"
+            badge="Deleted"
+            message={`Deleted ${undoNotice.count} ${undoNotice.count === 1 ? "book" : "books"}.`}
+            action={{
+              label: "Undo",
+              onClick: () => void handleUndoBookRemoval(),
+              disabled: undoNotice.busy,
+            }}
+            onDismiss={() =>
+              setUndoNotice((current) => (current ? { ...current, dismissed: true } : current))
+            }
           />
         ) : null}
         {feedback ? (
@@ -781,6 +1043,62 @@ export function LibraryView({
           </>
         )}
       </div>
+
+      {deleteRequest ? (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (!open && !deletingBooks) {
+              setDeleteRequest(null);
+            }
+          }}
+          role="alertdialog"
+          aria-label={
+            deleteRequest.singleTitle !== null
+              ? `Delete “${deleteRequest.singleTitle}”?`
+              : `Delete ${deleteRequest.count} books?`
+          }
+          closeOnEscape={!deletingBooks}
+          closeOnBackdropClick={!deletingBooks}
+        >
+          <div className="flex items-start gap-gutter-sm">
+            <span
+              aria-hidden="true"
+              className="w-9 h-9 rounded-full bg-error-container text-error flex items-center justify-center shrink-0"
+            >
+              <Icon icon={Trash2} size="sm" />
+            </span>
+            <div className="flex flex-col gap-gutter-xs">
+              <Text as="h3" variant="title-md">
+                {deleteRequest.singleTitle !== null
+                  ? `Delete “${deleteRequest.singleTitle}”?`
+                  : `Delete ${deleteRequest.count} books?`}
+              </Text>
+              <Text variant="ui-md" tone="muted">
+                {deleteRequest.singleTitle !== null
+                  ? "This removes the book and its annotations from your Library. You can re-import the EPUB file later."
+                  : `This removes ${deleteRequest.count} books and their annotations from your Library. You can re-import the EPUB files later.`}
+              </Text>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-gutter-sm">
+            <Button
+              variant="tertiary"
+              disabled={deletingBooks}
+              onClick={() => setDeleteRequest(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={deletingBooks}
+              onClick={() => void handleConfirmDeleteBooks()}
+            >
+              Delete
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
     </section>
   );
 }

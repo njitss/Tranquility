@@ -173,6 +173,43 @@ describe("createIpcLibraryRepository", () => {
     expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
   });
 
+  it("batch-removes and undoes books over IPC with one serializable Library change event per mutation", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const books = await hostRepo.listBooks();
+    const first = books[0];
+    const second = books[1];
+    if (!first || !second) {
+      throw new Error("Expected at least two seeded books");
+    }
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    await repo.removeBooks([first.id, second.id]);
+    expect(libraryCall).toHaveBeenLastCalledWith({
+      method: "removeBooks",
+      bookIds: [first.id, second.id],
+    });
+    expect(await repo.getBook(first.id)).toBeNull();
+    expect(await repo.getBook(second.id)).toBeNull();
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
+
+    const restored = await repo.undoLastBookRemoval();
+    expect(restored.map((book) => book.id).sort()).toEqual([first.id, second.id].sort());
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+    expect(libraryCall).toHaveBeenLastCalledWith({ method: "undoLastBookRemoval" });
+    expect(await repo.undoLastBookRemoval()).toEqual([]);
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+
+    await expect(repo.removeBooks([first.id, "missing-book"])).rejects.toThrow(/Book not found/i);
+    expect(await repo.getBook(first.id)).not.toBeNull();
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+  });
+
   it("replaces a Book cover with the reported 758 KB attached JPEG fixture through IPC", async () => {
     const fixture = readFileSync(new URL("./fixtures/holy-bible-cover-758kb.jpg", import.meta.url));
     expect(fixture.length).toBe(758_680);

@@ -25,11 +25,26 @@ import { LibrarySidebar, type MoveCollectionOptions } from "./components/Library
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { WebAudioPlaybackHost } from "./lib/web-audio-host.js";
-import { LibraryView } from "./views/LibraryView.js";
+import { type LibraryUndoNotice, LibraryView } from "./views/LibraryView.js";
 import { SettingsView } from "./views/SettingsView.js";
 import { VoiceDesignView } from "./views/VoiceDesignView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
+
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target.closest("input, textarea, select")) {
+    return true;
+  }
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
+function hasOpenOverlayDialog(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+}
 
 function clearActiveCustomThemeSelection(library: AppThemeLibrary): AppThemeLibrary {
   const cleared: AppThemeLibrary = { ...library, activeCustomThemeId: null };
@@ -70,6 +85,8 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
   const [draggedBookIds, setDraggedBookIds] = useState<readonly string[] | null>(null);
   const [libraryRevision, setLibraryRevision] = useState(0);
+  const [bookUndoNotice, setBookUndoNotice] = useState<LibraryUndoNotice | null>(null);
+  const undoShortcutInFlightRef = useRef(false);
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
@@ -479,6 +496,58 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     setRoute("library");
   };
 
+  useEffect(() => {
+    if (route === "library" || !bookUndoNotice) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) {
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== "z") {
+        return;
+      }
+      if (
+        isEditableShortcutTarget(event.target) ||
+        isEditableShortcutTarget(document.activeElement) ||
+        hasOpenOverlayDialog()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (undoShortcutInFlightRef.current || bookUndoNotice.busy) {
+        return;
+      }
+      undoShortcutInFlightRef.current = true;
+      setBookUndoNotice((current) => (current ? { ...current, busy: true } : current));
+      setLibraryFeedback(null);
+      void activeRepository
+        .undoLastBookRemoval()
+        .then((restored) => {
+          setBookUndoNotice(null);
+          return restored.length > 0 ? refreshLibrary() : undefined;
+        })
+        .catch(() => {
+          setBookUndoNotice((current) => (current ? { ...current, busy: false } : current));
+          setLibraryFeedback({
+            tone: "error",
+            badge: "Error",
+            message: "Unable to undo book removal.",
+          });
+        })
+        .finally(() => {
+          undoShortcutInFlightRef.current = false;
+        });
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [route, bookUndoNotice, activeRepository, refreshLibrary]);
+
   return (
     <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
       <WindowTitlebar />
@@ -540,6 +609,8 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             libraryRevision={libraryRevision}
             onBookDragStart={handleBookDragStart}
             onBookDragEnd={handleBookDragEnd}
+            undoNotice={bookUndoNotice}
+            onUndoNoticeChange={setBookUndoNotice}
           />
         )}
       </main>

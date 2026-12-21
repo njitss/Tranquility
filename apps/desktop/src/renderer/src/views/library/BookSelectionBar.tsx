@@ -10,6 +10,7 @@ import {
   Plus,
   Popover,
   Text,
+  Trash2,
   X,
   buttonVariants,
   cn,
@@ -26,6 +27,7 @@ export interface BookSelectionBarProps {
   selectedBooks: readonly Book[];
   collections: readonly Collection[];
   onClear: () => void;
+  onDeleteBooks: () => void;
   onAssignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
   onCreateCollection: (name: string) => Promise<Collection> | Collection;
@@ -40,6 +42,7 @@ export function BookSelectionBar({
   selectedBooks,
   collections,
   onClear,
+  onDeleteBooks,
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
@@ -352,6 +355,19 @@ export function BookSelectionBar({
             </div>
           </Popover>
         </div>
+
+        <button
+          type="button"
+          aria-label={`Delete Books for ${selectedBookLabel}`}
+          onClick={onDeleteBooks}
+          className={cn(
+            buttonVariants({ variant: "utility", size: "sm" }),
+            "text-error hover:bg-error-container/40",
+          )}
+        >
+          <Icon icon={Trash2} size="sm" />
+          <span>Delete Books</span>
+        </button>
 
         <button
           type="button"

@@ -2280,6 +2280,94 @@ describe("AppShell", () => {
     }
   });
 
+  it("keeps session undo banner and action available after leaving and returning to Library", async () => {
+    const repository = createTestLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+
+      const card = await screen.findByRole("article", { name: "Paper and Ink" });
+      fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
+        metaKey: true,
+      });
+      fireEvent.click(
+        within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole(
+          "button",
+          { name: /Delete Books for/ },
+        ),
+      );
+      const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+      });
+      expect(await screen.findByRole("status")).toHaveTextContent("Deleted 1 book.");
+
+      fireEvent.click(screen.getByRole("button", { name: /Voice Design/i }));
+      expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^All Books/ }));
+      const undoBanner = await screen.findByRole("status");
+      expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+      fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+      expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("restores the latest removed book with Cmd/Ctrl+Z while another route is open", async () => {
+    const repository = createTestLibraryRepository();
+    const undoSpy = vi.spyOn(repository, "undoLastBookRemoval");
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+
+      const card = await screen.findByRole("article", { name: "Paper and Ink" });
+      fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
+        metaKey: true,
+      });
+      fireEvent.click(
+        within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole(
+          "button",
+          { name: /Delete Books for/ },
+        ),
+      );
+      const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+      });
+      expect(await screen.findByRole("status")).toHaveTextContent("Deleted 1 book.");
+
+      fireEvent.click(screen.getByRole("button", { name: /Voice Design/i }));
+      expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
+      const transcript = screen.getByRole("textbox", { name: "Spoken Transcript" });
+      transcript.focus();
+      fireEvent.keyDown(transcript, { key: "z", metaKey: true });
+      expect(undoSpy).not.toHaveBeenCalled();
+      expect(await repository.getBook("book-sample-4")).toBeNull();
+
+      transcript.blur();
+      fireEvent.keyDown(document, { key: "z", metaKey: true });
+      await vi.waitFor(() => {
+        expect(undoSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(await repository.getBook("book-sample-4")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /^All Books/ }));
+      expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
   it("opens books in dedicated windows via bridge.openBookWindow without mounting Reading Room inline, and refreshes on onLibraryChanged", async () => {
     const repository = createTestLibraryRepository();
     const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
