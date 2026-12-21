@@ -68,7 +68,11 @@ import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
 import { UpdateService } from "./core/update-service.js";
-import { createCustomVoiceExportSource, exportCustomVoiceArchive } from "./core/voice-transfer.js";
+import {
+  createCustomVoiceExportSource,
+  exportCustomVoiceArchive,
+  importCustomVoiceArchives,
+} from "./core/voice-transfer.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import {
@@ -640,6 +644,31 @@ async function bootstrapApplication(): Promise<void> {
     repository: libraryRepository,
     blobStore,
   });
+  const pickVoiceArchivePaths = async (options: {
+    readonly title: string;
+    readonly filters: readonly {
+      readonly name: string;
+      readonly extensions: readonly string[];
+    }[];
+    readonly properties: readonly ("openFile" | "multiSelections")[];
+  }): Promise<readonly string[] | null> => {
+    const parent = settingsWindow?.getWindow() ?? undefined;
+    const openOptions = {
+      title: options.title,
+      filters: options.filters.map((filter) => ({
+        name: filter.name,
+        extensions: [...filter.extensions],
+      })),
+      properties: options.properties.map((property) => property),
+    };
+    const result = parent
+      ? await dialog.showOpenDialog(parent, openOptions)
+      : await dialog.showOpenDialog(openOptions);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths;
+  };
   const voiceTransferPort: VoiceTransferIpcPort = {
     exportCustomVoice: (voiceId) =>
       exportCustomVoiceArchive({
@@ -648,6 +677,21 @@ async function bootstrapApplication(): Promise<void> {
         documentsDir: app.getPath("documents"),
         pickSavePath,
       }),
+    importCustomVoices: async () => {
+      const result = await importCustomVoiceArchives({
+        customVoiceStore,
+        pickArchivePaths: pickVoiceArchivePaths,
+      });
+      if (
+        result.status === "completed" &&
+        result.outcomes.some(
+          (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
+        )
+      ) {
+        await appController.syncWorkerVoices();
+      }
+      return result;
+    },
   };
   const unregisterIpc = registerIpcHandlers(
     appController,

@@ -764,7 +764,7 @@ export class AppController {
     return this.customVoiceStore;
   }
 
-  private async syncWorkerVoices(): Promise<void> {
+  async syncWorkerVoices(): Promise<void> {
     await this.listProviders().catch(() => undefined);
   }
 

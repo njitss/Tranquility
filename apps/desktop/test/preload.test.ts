@@ -119,6 +119,9 @@ describe("preload bridge", () => {
     await bridge?.exportCustomVoice?.("v1");
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.VOICES_EXPORT, "v1");
 
+    await bridge?.importCustomVoices?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.VOICES_IMPORT);
+
     await bridge?.previewVoiceDesign?.({ text: "Hi.", instruct: "Warm" });
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.VOICE_DESIGN_PREVIEW,
