@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import {
-  DEFAULT_APP_SETTINGS,
-  type OverlayViewState,
-  type ReadAloudCommandMessage,
-} from "@tranquility/shared";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { OverlayViewState, ReadAloudCommandMessage } from "@tranquility/shared";
 import { forwardRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 const controllerMocks = vi.hoisted(() => {
@@ -51,11 +47,6 @@ vi.mock("../src/renderer/src/views/reading-room/FoliateReaderCanvas.js", () => (
 }));
 
 describe("ReadingRoomView Read-Aloud command subscription", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("forwards subscribed Read-Aloud commands to the controller and cleans up when unfocused/unmounted", async () => {
     const repo = createTestLibraryRepository();
     const seedBook = (await repo.listBooks())[0];
@@ -71,7 +62,6 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
     const origGetBook = repo.getBook.bind(repo);
     repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
 
-    const originalBridge = window.tranquility;
     let commandListener: ((message: ReadAloudCommandMessage) => void) | null = null;
     let stateListener: ((state: { overlay: OverlayViewState }) => void) | null = null;
     const unsubCommand = vi.fn();
@@ -86,93 +76,77 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
       return unsubState;
     });
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
-        onSettingsChanged: vi.fn(() => () => {}),
-        onStateChanged,
-        onReadAloudCommand,
-        stopReadAloud,
-      },
+    installTestBridge(createTestBridge({ onStateChanged, onReadAloudCommand, stopReadAloud }));
+
+    const { unmount } = render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
+    await screen.findByRole("region", { name: /Reading Room/i });
+    await vi.waitFor(() => {
+      expect(controllerMocks.instances.length).toBeGreaterThan(0);
     });
+    expect(onReadAloudCommand).toHaveBeenCalledTimes(1);
+    const controller = controllerMocks.instances.at(-1);
+    expect(controller).toBeDefined();
 
-    try {
-      const { unmount } = render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
-      await screen.findByRole("region", { name: /Reading Room/i });
-      await vi.waitFor(() => {
-        expect(controllerMocks.instances.length).toBeGreaterThan(0);
-      });
-      expect(onReadAloudCommand).toHaveBeenCalledTimes(1);
-      const controller = controllerMocks.instances.at(-1);
-      expect(controller).toBeDefined();
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    window.dispatchEvent(new Event("blur"));
+    expect(document.visibilityState).toBe("hidden");
 
-      const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-      window.dispatchEvent(new Event("blur"));
-      expect(document.visibilityState).toBe("hidden");
+    const message: ReadAloudCommandMessage = {
+      command: "next_paragraph",
+      expectedSessionId: "sess-1",
+    };
+    await act(async () => {
+      commandListener?.(message);
+      await Promise.resolve();
+    });
+    expect(controller?.handleReadAloudCommand).toHaveBeenCalledWith(message);
 
-      const message: ReadAloudCommandMessage = {
-        command: "next_paragraph",
-        expectedSessionId: "sess-1",
-      };
-      await act(async () => {
-        commandListener?.(message);
-        await Promise.resolve();
-      });
-      expect(controller?.handleReadAloudCommand).toHaveBeenCalledWith(message);
+    const overlay: OverlayViewState = {
+      phase: "speaking",
+      subtitle: "Alpha one.",
+      sessionId: "sess-1",
+      ownerBookId: epubBook.id,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
+    };
+    act(() => {
+      stateListener?.({ overlay });
+    });
+    expect(controller?.handleOverlayState).toHaveBeenCalledWith(overlay);
+    visibilitySpy.mockRestore();
 
-      const overlay: OverlayViewState = {
-        phase: "speaking",
-        subtitle: "Alpha one.",
-        sessionId: "sess-1",
-        ownerBookId: epubBook.id,
-        sentenceIndex: 0,
-        totalSentences: 1,
-        activeWord: null,
-        errorMessage: null,
-      };
-      act(() => {
-        stateListener?.({ overlay });
-      });
-      expect(controller?.handleOverlayState).toHaveBeenCalledWith(overlay);
-      visibilitySpy.mockRestore();
+    // FAB Stop resets the owning controller locally and also sends the owner-aware stop request.
+    const fab = await screen.findByTestId("read-aloud-fab");
+    controller?.getActiveSessionId.mockReturnValue("sess-1");
+    fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+    expect(controller?.stop).toHaveBeenCalledTimes(1);
+    expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-1" });
 
-      // FAB Stop resets the owning controller locally and also sends the owner-aware stop request.
-      const fab = await screen.findByTestId("read-aloud-fab");
-      controller?.getActiveSessionId.mockReturnValue("sess-1");
-      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(1);
-      expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-1" });
+    // Idle FAB Stop stays local and never sends a global stop that could cancel another book.
+    controller?.getActiveSessionId.mockReturnValue(null);
+    controller?.getSnapshot.mockReturnValue({ status: "idle" });
+    fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+    expect(controller?.stop).toHaveBeenCalledTimes(2);
+    expect(stopReadAloud).toHaveBeenCalledTimes(1);
 
-      // Idle FAB Stop stays local and never sends a global stop that could cancel another book.
-      controller?.getActiveSessionId.mockReturnValue(null);
-      controller?.getSnapshot.mockReturnValue({ status: "idle" });
-      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(2);
-      expect(stopReadAloud).toHaveBeenCalledTimes(1);
+    // Loading/Preparing FAB Stop resets the requester locally and sends the owner-aware stop too.
+    controller?.getSnapshot.mockReturnValue({ status: "loading" });
+    fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+    expect(controller?.stop).toHaveBeenCalledTimes(3);
+    expect(stopReadAloud).toHaveBeenLastCalledWith({});
 
-      // Loading/Preparing FAB Stop resets the requester locally and sends the owner-aware stop too.
-      controller?.getSnapshot.mockReturnValue({ status: "loading" });
-      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(3);
-      expect(stopReadAloud).toHaveBeenLastCalledWith({});
+    // Error FAB Stop resets locally and routes the error session to clear shared overlay state.
+    controller?.getSnapshot.mockReturnValue({ status: "error" });
+    controller?.getErrorSessionId.mockReturnValue("sess-error");
+    fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+    expect(controller?.stop).toHaveBeenCalledTimes(4);
+    expect(stopReadAloud).toHaveBeenLastCalledWith({ expectedSessionId: "sess-error" });
 
-      // Error FAB Stop resets locally and routes the error session to clear shared overlay state.
-      controller?.getSnapshot.mockReturnValue({ status: "error" });
-      controller?.getErrorSessionId.mockReturnValue("sess-error");
-      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(4);
-      expect(stopReadAloud).toHaveBeenLastCalledWith({ expectedSessionId: "sess-error" });
-
-      unmount();
-      expect(unsubCommand).toHaveBeenCalledTimes(1);
-      expect(unsubState).toHaveBeenCalledTimes(1);
-      expect(controller?.dispose).toHaveBeenCalledTimes(1);
-    } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalBridge,
-      });
-    }
+    unmount();
+    expect(unsubCommand).toHaveBeenCalledTimes(1);
+    expect(unsubState).toHaveBeenCalledTimes(1);
+    expect(controller?.dispose).toHaveBeenCalledTimes(1);
   });
 });

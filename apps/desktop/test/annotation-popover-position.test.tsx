@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 import {
   type AnnotationPopoverRect,
@@ -36,11 +35,6 @@ function mockRect(rect: Partial<AnnotationPopoverRect> & { width: number; height
 }
 
 describe("annotation popover positioning", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("prefers placing the popup above the anchor and centers it horizontally", () => {
     const position = computeAnnotationPopoverPosition({
       anchor: {

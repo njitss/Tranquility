@@ -1,0 +1,65 @@
+import type { TranquilityBridge } from "@tranquility/shared";
+import { vi } from "vitest";
+import { createTestBridge, createTestDesktopState } from "./bridge-factory.js";
+import { TEST_BOOKS, createTestLibraryRepository } from "./library-fixtures.js";
+import { createMockProviderSettings } from "./mock-provider-settings.js";
+import { createTestProviders } from "./provider-fixtures.js";
+
+export function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
+  const providers = createTestProviders();
+  const desktopState = createTestDesktopState({
+    workerHealth: {
+      status: "ok",
+      version: "0.1.0",
+      pid: 1,
+      mock_mode: true,
+      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+      active_tts: {
+        provider_id: "mock-tts",
+        model_id: "mock-tts-qwen-warm",
+        state: "unloaded",
+        error_message: null,
+      },
+      playback_state: "idle",
+    },
+    providers,
+  });
+  const openSettings = vi.fn(async () => {});
+  const bridge = createTestBridge(
+    {
+      getSettings: vi.fn(async () => createMockProviderSettings()),
+      updateSettings: vi.fn(async () => createMockProviderSettings()),
+      getState: vi.fn(async () => structuredClone(desktopState)),
+      refreshWorker: vi.fn(async () => structuredClone(desktopState)),
+      listProviders: vi.fn(async () => structuredClone(providers)),
+      onSettingsChanged: vi.fn(() => () => {}),
+      onStateChanged: vi.fn(() => () => {}),
+      onNavigate: vi.fn(() => () => {}),
+      onLibraryChanged: vi.fn(() => () => {}),
+      onReadAloudCommand: vi.fn(() => () => {}),
+      listCustomVoices: vi.fn(async () => []),
+      openSettings,
+      ...overrides,
+    },
+    desktopState,
+  );
+  return { bridge, openSettings, desktopState };
+}
+
+export async function makeEpubRepository(zenMode = false) {
+  const seedBook = TEST_BOOKS[0];
+  if (!seedBook) {
+    throw new Error("Expected seed book");
+  }
+  const epubBook = {
+    ...seedBook,
+    id: "book-narration-epub",
+    title: "Narration EPUB",
+    epubSha256: "e".repeat(64),
+  };
+  const repository = createTestLibraryRepository({ books: [epubBook] });
+  if (zenMode) {
+    await repository.updateReaderFormatting({ zenMode: true });
+  }
+  return { repository, epubBook };
+}

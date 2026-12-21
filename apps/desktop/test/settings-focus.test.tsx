@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 describe("SettingsView Read-Aloud focus request", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("opens the modal on Read-Aloud, clears search, expands Provider & Voice, and focuses the Read-Aloud nav item", () => {
     const { rerender } = render(
       <SettingsView

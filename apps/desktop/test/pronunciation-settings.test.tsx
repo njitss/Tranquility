@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
@@ -12,7 +11,7 @@ import {
   type TranquilityBridge,
   pronunciationEntryId,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 function renderReadAloudSettings(ui: Parameters<typeof render>[0]) {
@@ -353,10 +352,6 @@ const customizedSettings: AppSettings = (() => {
 })();
 
 describe("Settings Pronunciation Lexicon integration", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the flat collapsible Pronunciation Lexicon card after Tune your model, loads entries through libraryCall, and keeps it visible for search terms", async () => {
     const { bridge } = createBridge({
       initialEntries: [makeEntry("Siobhan", "Shiv-awn")],

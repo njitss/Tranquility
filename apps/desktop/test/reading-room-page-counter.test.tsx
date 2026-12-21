@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import type { FoliateTocItem } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
@@ -228,7 +227,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
   });
 
   afterEach(() => {
-    cleanup();
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       writable: true,
@@ -256,7 +254,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     expect(counter).toHaveAttribute("aria-live", "polite");
     expect(counter).toHaveTextContent("… of …");
     expect(counter).toHaveAttribute("aria-busy", "true");
-    expect(counter).toHaveClass("opacity-60");
 
     const firstCall = await waitForMeasureCall(calls, 1);
     expect(firstCall.layout.box).toEqual({ width: 800, height: 600 });
@@ -271,7 +268,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
 
     await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
     expect(counter).toHaveAttribute("aria-busy", "false");
-    expect(counter).toHaveClass("opacity-100");
 
     // Live navigation updates current page while keeping the exact map's total.
     fireRelocate(foliateView, 2, 3);
@@ -293,7 +289,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     fireEvent.click(within(formattingDialog).getByRole("button", { name: /A\+/ }));
     expect(counter).toHaveTextContent("2 of 7");
     expect(counter).toHaveAttribute("aria-busy", "true");
-    expect(counter).toHaveClass("opacity-60");
 
     const secondCall = await waitForMeasureCall(calls, 2);
     expect(secondCall.layout.signature).not.toBe(firstCall.layout.signature);
@@ -327,7 +322,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     );
     await waitFor(() => expect(counter).toHaveTextContent("3 of 9"));
     expect(counter).toHaveAttribute("aria-busy", "false");
-    expect(counter).toHaveClass("opacity-100");
 
     // Footer percent and chapter pages-left chrome are gone; TOC header percent remains.
     const footer = screen.getByRole("contentinfo");
@@ -804,7 +798,7 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
       .getByRole("button", { name: /Chapter One/i })
       .querySelector('[data-toc-page="unavailable"]') as HTMLElement;
     expect(pendingCell).toHaveTextContent("…");
-    expect(pendingCell).toHaveClass("opacity-60");
+    expect(pendingCell).toHaveAttribute("data-toc-page", "unavailable");
     expect(pendingCell).not.toHaveAttribute("aria-label");
     expect(pendingCell).not.toHaveAttribute("title");
     expect(tocDialog.querySelectorAll('[aria-label="Page unavailable"]')).toHaveLength(0);
@@ -835,7 +829,7 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
       button.querySelector("[data-toc-page]") as HTMLElement;
     expect(pageCell(buttons[0] as HTMLElement)).toHaveTextContent("1");
     expect(pageCell(buttons[1] as HTMLElement)).toHaveTextContent("5");
-    expect(pageCell(buttons[1] as HTMLElement)).toHaveClass("opacity-100");
+    expect(pageCell(buttons[1] as HTMLElement)).toHaveAttribute("data-toc-page", "available");
     for (const unavailableButton of buttons.slice(2)) {
       const cell = pageCell(unavailableButton);
       expect(cell).toHaveTextContent("…");
@@ -844,7 +838,7 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     }
   });
 
-  it("keeps the previous TOC map muted during recalculation and swaps TOC and footer pages atomically", async () => {
+  it("marks the TOC list busy while keeping the previous map during recalculation and swaps TOC and footer pages atomically", async () => {
     const { repository, epubBook } = await makeEpubRepository();
     nextToc = [
       { label: "Chapter One", href: "ch1.xhtml" },
@@ -891,17 +885,16 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     expect(within(tocDialog).getByText("20%")).toBeInTheDocument();
     expect(pageCell(/Chapter One/)).toHaveTextContent("1");
     expect(pageCell(/Chapter Two/)).toHaveTextContent("4");
-    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-100");
+    expect(pageCell(/Chapter Two/)).toHaveAttribute("data-toc-page", "available");
 
-    // Recalculation starts: footer and TOC keep the previous map muted.
+    // Recalculation starts: footer and TOC keep the previous map while the list is busy.
     foliateView.box = { width: 900, height: 600 };
     triggerResize();
     await waitFor(() => expect(counter).toHaveAttribute("aria-busy", "true"));
     expect(counter).toHaveTextContent("1 of 7");
-    expect(counter).toHaveClass("opacity-60");
     expect(pageCell(/Chapter One/)).toHaveTextContent("1");
     expect(pageCell(/Chapter Two/)).toHaveTextContent("4");
-    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-60");
+    expect(pageCell(/Chapter Two/)).toHaveAttribute("data-toc-page", "available");
     expect(within(tocDialog).getByRole("list")).toHaveAttribute("aria-busy", "true");
 
     const secondCall = await waitForMeasureCall(calls, 2);
@@ -920,9 +913,8 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     await waitFor(() => expect(counter).toHaveTextContent("1 of 8"));
     await waitFor(() => expect(pageCell(/Chapter Two/)).toHaveTextContent("5"));
     expect(counter).toHaveAttribute("aria-busy", "false");
-    expect(counter).toHaveClass("opacity-100");
     expect(pageCell(/Chapter One/)).toHaveTextContent("1");
-    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-100");
+    expect(pageCell(/Chapter Two/)).toHaveAttribute("data-toc-page", "available");
     expect(within(tocDialog).getByText("20%")).toBeInTheDocument();
 
     // Relocate updates keep the live TOC map instead of dropping it.

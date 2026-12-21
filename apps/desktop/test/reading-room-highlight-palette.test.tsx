@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type {
-  AppSettings,
-  Highlight,
-  HighlightPaletteEntry,
-  LibraryChangeEvent,
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  type AppSettings,
+  DEFAULT_APP_SETTINGS,
+  type Highlight,
+  type HighlightPaletteEntry,
+  type LibraryChangeEvent,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 const makeEntry = (
@@ -54,23 +55,16 @@ interface FakeBridge {
   emitSettings: (settings: AppSettings) => void;
 }
 
-let originalTranquility: typeof window.tranquility;
-let bridgeInstalled = false;
-
 function installBridge(initialLastColor: string | null): FakeBridge {
-  originalTranquility = window.tranquility;
-  bridgeInstalled = true;
   let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
   let settingsListener: ((settings: AppSettings) => void) | null = null;
-  const updateSettings = vi.fn().mockResolvedValue(undefined);
-  const settings = {
-    general: { lastHighlightColor: initialLastColor },
-    tts: { speed: 1.0 },
-  } as unknown as AppSettings;
-  Object.defineProperty(window, "tranquility", {
-    configurable: true,
-    value: {
-      getSettings: vi.fn().mockResolvedValue(settings),
+  const updateSettings = vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS));
+  const settings = structuredClone(DEFAULT_APP_SETTINGS);
+  settings.general.lastHighlightColor =
+    initialLastColor ?? DEFAULT_APP_SETTINGS.general.lastHighlightColor;
+  installTestBridge(
+    createTestBridge({
+      getSettings: vi.fn(async () => structuredClone(settings)),
       updateSettings,
       onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
         settingsListener = listener;
@@ -80,8 +74,8 @@ function installBridge(initialLastColor: string | null): FakeBridge {
         libraryListener = listener;
         return () => {};
       }),
-    },
-  });
+    }),
+  );
   return {
     updateSettings,
     emitLibrary: (event) => libraryListener?.(event),
@@ -121,19 +115,6 @@ function openSwatches(popover: HTMLElement) {
 }
 
 describe("Reading Room dynamic Highlight palette integration", () => {
-  afterEach(() => {
-    cleanup();
-    if (bridgeInstalled) {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: originalTranquility,
-      });
-      originalTranquility = undefined;
-      bridgeInstalled = false;
-    }
-    vi.restoreAllMocks();
-  });
-
   it("loads active palette order with lastHighlightColor promoted, appends new colors, prunes removed IDs, and refreshes annotations on palette events", async () => {
     const bridge = installBridge("soft-violet");
     const repository = createTestLibraryRepository({

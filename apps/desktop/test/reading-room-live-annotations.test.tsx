@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Bookmark, Highlight } from "@tranquility/shared";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Bookmark, Highlight, LibraryChangeEvent } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Overlayer } from "../src/renderer/src/vendor/foliate-js/overlayer.js";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -16,6 +15,7 @@ import type {
   FoliatePageMeasureOptions,
   FoliatePageMeasurer,
 } from "../src/renderer/src/views/reading-room/page-measurer.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import {
   TEST_BOOKS,
   TEST_COLLECTIONS,
@@ -313,8 +313,6 @@ describe("Reading Room live annotation page numbers", () => {
   });
 
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       writable: true,
@@ -745,99 +743,87 @@ describe("Reading Room live annotation page numbers", () => {
   it("redraws Foliate annotations on same-ID palette recolor without re-pagination", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const { measurer, calls } = createFakeMeasurer();
-    const original = window.tranquility;
-    let libraryListener: ((event: { kind: string; bookId?: string }) => void) | null = null;
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
-        getSettings: vi.fn().mockResolvedValue({
-          general: { lastHighlightColor: "botanical-sage" },
-          tts: { speed: 1 },
-        }),
-        updateSettings: vi.fn().mockResolvedValue(undefined),
-        onSettingsChanged: vi.fn(() => () => {}),
-        onLibraryChanged: vi.fn((listener: (event: { kind: string; bookId?: string }) => void) => {
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+    installTestBridge(
+      createTestBridge({
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
           libraryListener = listener;
           return () => {};
         }),
-      },
+      }),
+    );
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
     });
-    try {
-      render(
-        <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    const counter = await screen.findByTestId("reader-page-counter");
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildIndex(
+        foliateView.book.sections,
+        [3, 4],
+        [
+          { key: HL_CH1_CFI, sectionIndex: 0, screen: 2 },
+          { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
+          { key: BM_CH2_CFI, sectionIndex: 1, screen: 3 },
+        ],
+      ),
+    );
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toEqual(
+        expect.arrayContaining([
+          { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
+          { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
+        ]),
       );
-      const foliateHost = await screen.findByTestId("foliate-host");
-      const foliateView = await waitFor(() => {
-        const el = foliateHost.querySelector("foliate-view");
-        expect(el).not.toBeNull();
-        return el as FakeFoliateView;
-      });
-      const counter = await screen.findByTestId("reader-page-counter");
-      const firstCall = await waitForMeasureCall(calls, 1);
-      firstCall.deferred.resolve(
-        buildIndex(
-          foliateView.book.sections,
-          [3, 4],
-          [
-            { key: HL_CH1_CFI, sectionIndex: 0, screen: 2 },
-            { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
-            { key: BM_CH2_CFI, sectionIndex: 1, screen: 3 },
-          ],
-        ),
-      );
-      await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
-      await waitFor(() => {
-        expect(foliateView.addedAnnotations).toEqual(
-          expect.arrayContaining([
-            { value: HL_CH1_CFI, color: "botanical-sage", id: "hl-live-ch1" },
-            { value: HL_CH2_CFI, color: "cerulean", id: "hl-live-ch2" },
-          ]),
-        );
-      });
-      foliateView.addedAnnotations.length = 0;
+    });
+    foliateView.addedAnnotations.length = 0;
 
-      await repository.updateHighlightPaletteEntry("botanical-sage", {
-        name: "Renamed Sage",
-        color: "#112233",
+    await repository.updateHighlightPaletteEntry("botanical-sage", {
+      name: "Renamed Sage",
+      color: "#112233",
+    });
+    await act(async () => {
+      libraryListener?.({ kind: "palette" });
+    });
+    await waitFor(() => {
+      expect(foliateView.addedAnnotations).toContainEqual({
+        value: HL_CH1_CFI,
+        color: "botanical-sage",
+        id: "hl-live-ch1",
       });
-      await act(async () => {
-        libraryListener?.({ kind: "palette" });
-      });
-      await waitFor(() => {
-        expect(foliateView.addedAnnotations).toContainEqual({
-          value: HL_CH1_CFI,
-          color: "botanical-sage",
-          id: "hl-live-ch1",
-        });
-      });
-      expect(
-        foliateView.addedAnnotations.some((annotation) => annotation.color === "cerulean"),
-      ).toBe(false);
-      expect(calls).toHaveLength(1);
+    });
+    expect(foliateView.addedAnnotations.some((annotation) => annotation.color === "cerulean")).toBe(
+      false,
+    );
+    expect(calls).toHaveLength(1);
 
-      let drawnOptions: Record<string, unknown> | undefined;
-      foliateView.dispatchEvent(
-        new CustomEvent("draw-annotation", {
-          detail: {
-            annotation: { color: "botanical-sage" },
-            draw: (_fn: unknown, options?: Record<string, unknown>) => {
-              drawnOptions = options;
-              return document.createElementNS("http://www.w3.org/2000/svg", "g");
-            },
+    let drawnOptions: Record<string, unknown> | undefined;
+    foliateView.dispatchEvent(
+      new CustomEvent("draw-annotation", {
+        detail: {
+          annotation: { color: "botanical-sage" },
+          draw: (_fn: unknown, options?: Record<string, unknown>) => {
+            drawnOptions = options;
+            return document.createElementNS("http://www.w3.org/2000/svg", "g");
           },
-        }),
-      );
-      expect(drawnOptions).toEqual({
-        color: "#112233",
-        radius: 4,
-        paddingX: 4,
-        paddingY: 3,
-        fillLineGaps: true,
-      });
-      expect(foliateView.style.getPropertyValue("--overlayer-highlight-opacity")).toBe("0.38");
-    } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: original });
-    }
+        },
+      }),
+    );
+    expect(drawnOptions).toEqual({
+      color: "#112233",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+    expect(foliateView.style.getPropertyValue("--overlayer-highlight-opacity")).toBe("0.38");
   });
 
   it("draws saved Highlights with shared rounded, padded, gap-filled shape options and keeps palette color and overlayer opacity", async () => {

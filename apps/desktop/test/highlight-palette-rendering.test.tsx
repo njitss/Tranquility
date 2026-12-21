@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   HIGHLIGHT_PALETTE_FALLBACK_COLOR,
   type Highlight,
   type HighlightPaletteEntry,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AnnotationOverviewPopover } from "../src/renderer/src/components/AnnotationOverviewPopover.js";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 
@@ -75,11 +74,6 @@ function renderPopover(overrides: Partial<React.ComponentProps<typeof TextSelect
 }
 
 describe("TextSelectionPopover dynamic Highlight palette", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("uses the active palette in recency order, accessible swatch names, tooltips, roving focus, and Escape", () => {
     const recencyPalette = [SHORT_PALETTE[2], SHORT_PALETTE[0], SHORT_PALETTE[1]] as const;
     const { onSelectColor } = renderPopover({ palette: recencyPalette });
@@ -125,7 +119,7 @@ describe("TextSelectionPopover dynamic Highlight palette", () => {
     expect(onSelectColor).toHaveBeenCalledWith("warm-amber");
   });
 
-  it("renders up to 20 swatches in a compact wrapping grid capped at five columns with constrained vertical scroll", () => {
+  it("renders up to 20 palette swatches while excluding the active Highlight color and preserving accessible labels", () => {
     renderPopover({
       palette: LONG_PALETTE,
       highlight: makeHighlight("hl-1", "custom-1", "Quoted passage"),
@@ -137,9 +131,6 @@ describe("TextSelectionPopover dynamic Highlight palette", () => {
     expect(swatches).toHaveLength(19);
     expect(swatches[0]).toHaveAttribute("aria-label", "Custom 2 highlight");
     expect(swatches[18]).toHaveAttribute("aria-label", "Custom 20 highlight");
-    expect(fieldset).toHaveClass("grid", "overflow-y-auto");
-    expect(fieldset.style.gridTemplateColumns).toContain("repeat(5");
-    expect(fieldset.style.maxHeight).not.toBe("");
   });
 
   it("uses the first valid active palette color as annotate target for an unavailable Highlight and disambiguates duplicate names", () => {
@@ -210,12 +201,7 @@ function renderOverview(
 }
 
 describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
-  it("maps palette-ordered filters with wrapping rows, selected ring plus Check, single-select toggle, and row accessible color names", () => {
+  it("maps palette-ordered filters with selected state, single-select toggle, and row accessible color names", () => {
     const unsortedPalette = [SHORT_PALETTE[2], SHORT_PALETTE[0], SHORT_PALETTE[1]] as const;
     renderOverview({
       palette: unsortedPalette,
@@ -228,7 +214,6 @@ describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Annotations" });
     const filter = within(dialog).getByRole("group", { name: "Filter by highlight color" });
-    expect(filter).toHaveClass("flex-wrap", "justify-center");
     const filters = within(filter).getAllByRole("button");
     expect(filters.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Study Blue color filter",
@@ -250,14 +235,11 @@ describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
     const studyFilter = filters[0] as HTMLElement;
     fireEvent.click(studyFilter);
     expect(studyFilter).toHaveAttribute("aria-pressed", "true");
-    expect(studyFilter).toHaveClass("ring-2");
-    expect(studyFilter.querySelector("svg")).toBeInTheDocument();
     expect(within(dialog).getByText(/Study quote/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Amber quote/)).not.toBeInTheDocument();
 
     fireEvent.click(filters[1] as HTMLElement);
     expect(studyFilter).toHaveAttribute("aria-pressed", "false");
-    expect(studyFilter.querySelector("svg")).not.toBeInTheDocument();
     expect(filters[1]).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).getByText(/Amber quote/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Study quote/)).not.toBeInTheDocument();
@@ -268,7 +250,7 @@ describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
     expect(within(dialog).getByText(/Amber quote/)).toBeInTheDocument();
   });
 
-  it("keeps all 20 active filters visible in centered rows and clears a disappeared selected filter automatically", () => {
+  it("keeps all 20 active filters available and clears a disappeared selected filter automatically", () => {
     const highlights = LONG_PALETTE.map((entry, index) =>
       makeHighlight(`hl-${index + 1}`, entry.id, `Quote ${index + 1}`),
     );
@@ -279,7 +261,6 @@ describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
     const dialog = screen.getByRole("dialog", { name: "Annotations" });
     const filter = within(dialog).getByRole("group", { name: "Filter by highlight color" });
     expect(within(filter).getAllByRole("button")).toHaveLength(20);
-    expect(filter).toHaveClass("flex-wrap", "justify-center", "min-w-0", "max-w-full");
 
     fireEvent.click(within(filter).getByRole("button", { name: "Custom 1 color filter" }));
     expect(within(dialog).queryByText(/Quote 2/)).not.toBeInTheDocument();

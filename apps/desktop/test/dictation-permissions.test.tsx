@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
   type TranquilityBridge,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 const DICTATION_PERMISSIONS_CAVEAT =
@@ -144,10 +143,6 @@ function createSettings(overrides?: (settings: AppSettings) => void): AppSetting
 }
 
 describe("General System Permissions compact onboarding", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders compact Microphone and Speech Recognition statuses, conditional Accessibility, and the TCC info tooltip without auto prompts", async () => {
     const state = createState({
       permissions: {
@@ -350,10 +345,6 @@ describe("General System Permissions compact onboarding", () => {
 });
 
 describe("Settings Dictation coming soon card", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   const missingAssetsState = (overrides?: Partial<DesktopAppState>) =>
     createState({
       dictation: {

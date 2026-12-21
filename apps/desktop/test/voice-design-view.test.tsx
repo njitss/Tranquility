@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   type CustomVoice,
@@ -98,9 +97,7 @@ function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
 
 describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
   afterEach(() => {
-    cleanup();
     restoreAudioEnvironment();
-    vi.restoreAllMocks();
   });
 
   it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
@@ -543,6 +540,19 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       fireEvent.change(fileInput, { target: { files: [badFile] } });
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("decode failed");
+
+    const nonErrorFile = new File(["bad"], "non-error.wav", { type: "audio/wav" });
+    Object.defineProperty(nonErrorFile, "arrayBuffer", {
+      value: async () => {
+        throw "raw decode failure";
+      },
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [nonErrorFile] } });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Unable to process selected audio file.",
+    );
 
     const dropTarget = within(cloneSection).getByText("Drop audio or record a sample");
     fireEvent.dragOver(dropTarget);

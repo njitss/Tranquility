@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type PronunciationEntry, pronunciationEntryId } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
   PRONUNCIATION_LEXICON_DESCRIPTION,
@@ -73,10 +72,6 @@ function makeProps(
 }
 
 describe("PronunciationLexiconCard", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("starts collapsed as its own flat card with description and info, then expands to compact progressive-disclosure content and rows", () => {
     const props = makeProps({ searchActive: false });
     render(<PronunciationLexiconCard {...props} />);

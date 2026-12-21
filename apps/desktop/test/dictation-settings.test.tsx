@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type DictationStatus,
   type DictationSupportedLanguage,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DICTATION_COMING_SOON_COPY,
   DictationSection,
@@ -86,10 +85,6 @@ function expectNonActionableComingSoonSection(section: HTMLElement) {
 }
 
 describe("DictationSection coming soon card", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the Dictation (STT) Coming soon card with explanatory copy and no actionable controls", () => {
     renderSection();
     const section = screen.getByTestId("dictation-section");

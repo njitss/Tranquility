@@ -21,15 +21,16 @@ export {
   TEST_NOTES,
 };
 
+export function createTestLibrarySeed(overrides: Partial<LibrarySeedData> = {}): LibrarySeedData {
+  return {
+    ...structuredClone(TEST_LIBRARY_SEED),
+    ...overrides,
+  };
+}
+
 export function createTestLibraryRepository(
   overrides?: Partial<LibrarySeedData>,
   options?: InMemoryLibraryRepositoryOptions,
 ): InMemoryLibraryRepository {
-  return new InMemoryLibraryRepository(
-    {
-      ...TEST_LIBRARY_SEED,
-      ...overrides,
-    },
-    options,
-  );
+  return new InMemoryLibraryRepository(createTestLibrarySeed(overrides), options);
 }
