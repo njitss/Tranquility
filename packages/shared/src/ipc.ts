@@ -53,6 +53,7 @@ import type {
   CreateCustomVoiceRequest,
   CustomVoice,
   CustomVoiceExportResult,
+  CustomVoiceImportResult,
   UpdateCustomVoiceRequest,
   VoiceDesignPreviewRequest,
   VoiceDesignPreviewResponse,
@@ -205,6 +206,7 @@ export interface TranquilityBridge {
   updateCustomVoice?(request: UpdateCustomVoiceRequest): Promise<CustomVoice>;
   deleteCustomVoice?(voiceId: string): Promise<boolean>;
   exportCustomVoice?(voiceId: string): Promise<CustomVoiceExportResult>;
+  importCustomVoices?(): Promise<CustomVoiceImportResult>;
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;

@@ -24,6 +24,7 @@ import {
 } from "./pronunciation.js";
 import {
   CUSTOM_VOICE_PLAYBACK_ENGINE,
+  CustomVoiceDurationSchema,
   CustomVoiceIdSchema,
   CustomVoiceLanguageSchema,
   CustomVoiceNameSchema,
@@ -296,8 +297,8 @@ export const SyncCustomVoiceRecordSchema = z
     description: OptionalNormalizedTextSchema,
     refText: OptionalNormalizedTextSchema,
     orbPalette: OrbPaletteSchema,
-    orbSeed: z.number().min(1.0).max(12.0),
-    durationSec: z.number().positive(),
+    orbSeed: z.number().finite().min(1.0).max(12.0),
+    durationSec: CustomVoiceDurationSchema,
     createdAt: SyncTimestampSchema,
     createdWith: CustomVoiceProvenanceSchema.nullable(),
     playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
