@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +136,92 @@ describe("dev Electron app identity", () => {
     });
     expect(exec).toHaveBeenCalledWith("killall", ["Dock"], { stdio: "ignore" });
     expect(log).toHaveBeenCalledWith("Branding dev Electron app as Tranquility...");
+  });
+
+  it("preserves relative framework symlinks in the branded dev bundle", () => {
+    const install = makeFakeElectronInstall();
+    const frameworkDir = join(
+      install.sourceAppDir,
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+    );
+    const resourcesDir = join(frameworkDir, "Versions", "A", "Resources");
+    mkdirSync(resourcesDir, { recursive: true });
+    writeFileSync(join(resourcesDir, "icudtl.dat"), "icu-data");
+    symlinkSync("A", join(frameworkDir, "Versions", "Current"));
+    symlinkSync("Versions/Current/Resources", join(frameworkDir, "Resources"));
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+
+    expect(result.reason).toBe("patched");
+    const targetFrameworkDir = join(
+      install.targetAppDir,
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+    );
+    expect(readlinkSync(join(targetFrameworkDir, "Resources"))).toBe("Versions/Current/Resources");
+    expect(readlinkSync(join(targetFrameworkDir, "Versions", "Current"))).toBe("A");
+    expect(readFileSync(join(targetFrameworkDir, "Resources", "icudtl.dat"), "utf-8")).toBe(
+      "icu-data",
+    );
+  });
+
+  it("rebuilds a dev bundle whose framework symlink was rewritten to an absolute path", () => {
+    const install = makeFakeElectronInstall();
+    const frameworkDir = join(
+      install.sourceAppDir,
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+    );
+    const resourcesDir = join(frameworkDir, "Versions", "A", "Resources");
+    mkdirSync(resourcesDir, { recursive: true });
+    symlinkSync("A", join(frameworkDir, "Versions", "Current"));
+    symlinkSync("Versions/Current/Resources", join(frameworkDir, "Resources"));
+    devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+
+    const targetResources = join(
+      install.targetAppDir,
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+      "Resources",
+    );
+    rmSync(targetResources, { force: true });
+    symlinkSync(resourcesDir, targetResources);
+    const exec = vi.fn();
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log: vi.fn(),
+    });
+
+    expect(result).toEqual({
+      changed: true,
+      reason: "patched",
+      executablePath: install.executablePath,
+    });
+    expect(readlinkSync(targetResources)).toBe("Versions/Current/Resources");
+    expect(exec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.targetAppDir], {
+      stdio: "ignore",
+    });
   });
 
   it("is a no-op once the branded dev bundle is current and registered", () => {

@@ -9,6 +9,7 @@ const {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -37,6 +38,14 @@ function setPlistValue(contents, key, value) {
 
 function formatError(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function readFrameworkSymlink(appDir, relativeLinkPath) {
+  try {
+    return readlinkSync(path.join(appDir, relativeLinkPath));
+  } catch {
+    return null;
+  }
 }
 
 function readElectronVersion(electronRoot) {
@@ -126,10 +135,25 @@ function ensureDevElectronIdentity({
     const installedVersion = existsSync(versionFile)
       ? readFileSync(versionFile, "utf-8").trim()
       : "";
+    const frameworkResourcesLink = path.join(
+      "Contents",
+      "Frameworks",
+      "Electron Framework.framework",
+      "Resources",
+    );
+    const expectedFrameworkResourcesTarget = readFrameworkSymlink(
+      sourceAppDir,
+      frameworkResourcesLink,
+    );
+    const targetSymlinkValid =
+      expectedFrameworkResourcesTarget === null ||
+      readFrameworkSymlink(targetAppDir, frameworkResourcesLink) ===
+        expectedFrameworkResourcesTarget;
     const targetComplete =
       existsSync(targetPlistPath) &&
       existsSync(targetExecutablePath) &&
-      existsSync(path.join(targetAppDir, "Contents", "Resources", DEV_BUNDLE_ICON));
+      existsSync(path.join(targetAppDir, "Contents", "Resources", DEV_BUNDLE_ICON)) &&
+      targetSymlinkValid;
     const needsCopy = !targetComplete || installedVersion !== version;
 
     let announced = false;
@@ -149,7 +173,7 @@ function ensureDevElectronIdentity({
       stagingAppDir = path.join(devRoot, `${APP_NAME}.app.staging-${process.pid}`);
       rmSync(stagingAppDir, { recursive: true, force: true });
       mkdirSync(devRoot, { recursive: true });
-      cpSync(sourceAppDir, stagingAppDir, { recursive: true });
+      cpSync(sourceAppDir, stagingAppDir, { recursive: true, verbatimSymlinks: true });
       const staged = patchBundleContents(stagingAppDir, iconSource);
       rmSync(targetAppDir, { recursive: true, force: true });
       renameSync(stagingAppDir, targetAppDir);
