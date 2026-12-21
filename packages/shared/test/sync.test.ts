@@ -205,6 +205,8 @@ describe("Sync record contracts", () => {
     for (const invalid of [
       { ...baseVoice, id: "../bad" },
       { ...baseVoice, name: "" },
+      { ...baseVoice, name: "   " },
+      { ...baseVoice, language: " \t " },
       { ...baseVoice, audioSha256: "not-a-sha" },
       { ...baseVoice, createdWith: { providerId: "qwen3-tts-base" } },
       { ...baseVoice, createdWith: undefined },
@@ -216,6 +218,28 @@ describe("Sync record contracts", () => {
     ]) {
       expect(SyncCustomVoiceRecordSchema.safeParse(invalid).success).toBe(false);
     }
+
+    expect(
+      SyncCustomVoiceRecordSchema.parse({
+        ...baseVoice,
+        name: "  Calm Clara  ",
+        language: " en ",
+        description: "  Warm studio voice  ",
+        refText: "  Good evening.  ",
+      }),
+    ).toEqual(baseVoice);
+    const blankOptionals = SyncCustomVoiceRecordSchema.parse({
+      ...baseVoice,
+      name: " Calm Clara ",
+      language: " en ",
+      description: "   ",
+      refText: "\t ",
+    });
+    expect(blankOptionals).toMatchObject({ name: "Calm Clara", language: "en" });
+    expect(blankOptionals.description).toBeUndefined();
+    expect(blankOptionals.refText).toBeUndefined();
+    expect(JSON.stringify(blankOptionals)).not.toContain("description");
+    expect(JSON.stringify(blankOptionals)).not.toContain("refText");
 
     const records = SyncRecordsSchema.parse({
       books: [],

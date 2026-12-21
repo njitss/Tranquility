@@ -6,7 +6,9 @@ import type { LibrarySeedData } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { createTestVoiceWav } from "./helpers/custom-voice-fixtures.js";
 import {
   ARCHIVE_COVER_BYTES,
   ARCHIVE_COVER_SHA,
@@ -214,6 +216,76 @@ describe("library backup restore blobs", () => {
     expect(existsSync(join(userDataDir, "backups"))).toBe(false);
     const records = repo.exportSyncRecords();
     expect(records.books.every((book) => book.deviceId === repo.deviceId)).toBe(true);
+  });
+
+  it("preserves local Custom Voices, audio blobs, and projections when restoring a format-5 backup without voices", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    blobStore.putEpubBytes(EPUB_BYTES);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: {
+        books: [
+          makeBook("book-local", {
+            title: "Old Local",
+            epubSha256: LOCAL_EPUB_SHA,
+            coverSha256: null,
+            coverExt: null,
+          }),
+        ],
+        collections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+    });
+    repos.push(repo);
+    const voicesDir = join(userDataDir, "voices");
+    const voiceStore = new CustomVoiceStore({ voicesDir, repository: repo });
+    const wavBytes = createTestVoiceWav({ durationSec: 3.5 });
+    const created = voiceStore.create({
+      name: "Surviving Voice",
+      language: "en",
+      source: "designed",
+      description: "Warm voice",
+      refText: "Good evening.",
+      wavBytes,
+    });
+    const audioSha = sha256(wavBytes);
+    const beforeVoice = repo.exportSyncRecords().voices.find((voice) => voice.id === created.id);
+    if (!beforeVoice) {
+      throw new Error("Expected active Custom Voice before restore");
+    }
+    const projectionDir = join(voicesDir, created.id);
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    expect(readFileSync(join(projectionDir, "reference.wav"))).toEqual(Buffer.from(wavBytes));
+
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        books: [
+          makeArchiveBook("book-archive", {
+            epubSha256: ARCHIVE_EPUB_SHA,
+            coverSha256: null,
+            coverExt: null,
+          }),
+        ],
+      }),
+    );
+
+    const restored = repo.exportSyncRecords();
+    expect(restored.books.find((book) => book.id === "book-archive")).toMatchObject({
+      title: "Archive book-archive",
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    expect(restored.books.find((book) => book.id === "book-local")?.deletedAt).not.toBeNull();
+    expect(restored.voices).toEqual([beforeVoice]);
+    expect(voiceStore.list().map((voice) => voice.id)).toEqual([created.id]);
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    expect(blobStore.hasEpub(LOCAL_EPUB_SHA)).toBe(false);
+    expect(JSON.parse(readFileSync(join(projectionDir, "voice.json"), "utf-8"))).toEqual(created);
+    expect(readFileSync(join(projectionDir, "reference.wav"))).toEqual(Buffer.from(wavBytes));
   });
 
   it("keeps the restored Library committed when post-commit old-local-blob cleanup fails", async () => {

@@ -281,21 +281,39 @@ describe("sync snapshot validation", () => {
   });
 
   it("skips malformed v6 Custom Voice records safely while preserving provenance, tombstones, and v5 compatibility", () => {
-    const validVoice = makeVoice({
-      id: "voice-valid",
-      deviceId: DEVICE_B,
-      updatedAt: "2026-12-18T10:00:00.000Z",
-      deletedAt: "2026-12-18T10:00:00.000Z",
-    });
+    const rawValidVoice = {
+      ...makeVoice({
+        id: "voice-valid",
+        deviceId: DEVICE_B,
+        updatedAt: "2026-12-18T10:00:00.000Z",
+        deletedAt: "2026-12-18T10:00:00.000Z",
+      }),
+      name: "  Valid Voice  ",
+      language: " en ",
+      description: "  Warm studio voice  ",
+      refText: "  Good evening.  ",
+    };
+    const expectedValidVoice = {
+      ...rawValidVoice,
+      name: "Valid Voice",
+      language: "en",
+      description: "Warm studio voice",
+      refText: "Good evening.",
+    };
     const snapshot = makeSnapshot(
       { writerDeviceId: DEVICE_B },
       {
         voices: [
-          validVoice,
+          rawValidVoice,
           { ...makeVoice({ id: "../bad", deviceId: DEVICE_B }) },
           { ...makeVoice({ id: "voice-bad-audio", deviceId: DEVICE_B }), audioSha256: "nope" },
           { ...makeVoice({ id: "voice-bad-engine", deviceId: DEVICE_B }), playbackEngine: "x" },
           { ...makeVoice({ id: "voice-extra", deviceId: DEVICE_B }), extra: true },
+          { ...makeVoice({ id: "voice-whitespace-name", deviceId: DEVICE_B }), name: "   " },
+          {
+            ...makeVoice({ id: "voice-whitespace-language", deviceId: DEVICE_B }),
+            language: "\t ",
+          },
         ],
       },
     );
@@ -307,9 +325,13 @@ describe("sync snapshot validation", () => {
       throw new Error("Expected valid snapshot");
     }
     expect(parsed.snapshot.formatVersion).toBe(6);
-    expect(parsed.snapshot.records.voices).toEqual([validVoice]);
-    expect(parsed.skippedRecordCount).toBe(4);
-    expect(parsed.skippedRecordsByEntity).toEqual({ voices: 4 });
+    expect(parsed.snapshot.records.books.map((book) => book.id)).toEqual(["book-1"]);
+    expect(parsed.snapshot.records.collections.map((collection) => collection.id)).toEqual([
+      "col-1",
+    ]);
+    expect(parsed.snapshot.records.voices).toEqual([expectedValidVoice]);
+    expect(parsed.skippedRecordCount).toBe(6);
+    expect(parsed.skippedRecordsByEntity).toEqual({ voices: 6 });
 
     const withoutVoices = { ...snapshot, records: legacyV5SnapshotRecords() };
     expect(parseSyncSnapshotText(JSON.stringify(withoutVoices))).toMatchObject({

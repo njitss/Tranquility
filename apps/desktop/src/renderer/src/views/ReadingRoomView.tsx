@@ -740,7 +740,7 @@ export function ReadingRoomView({
           void window.tranquility
             .listCustomVoices()
             .then((voices) => {
-              if (active && Array.isArray(voices)) {
+              if (active) {
                 setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
               }
             })
@@ -978,7 +978,7 @@ export function ReadingRoomView({
       void bridge
         .listCustomVoices()
         .then((voices) => {
-          if (active && Array.isArray(voices)) {
+          if (active) {
             setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
           }
         })

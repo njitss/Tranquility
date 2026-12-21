@@ -22,35 +22,9 @@ import type {
 import type { SyncBlobPassContext, SyncTransport } from "../src/main/core/sync-engine.js";
 import type { SyncStoragePort } from "../src/main/core/sync-storage-port.js";
 import { createTestVoiceWav } from "./helpers/custom-voice-fixtures.js";
+import { makeVoice } from "./helpers/sync-snapshot-fixtures.js";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
-
-const makeVoice = (
-  id: string,
-  audioSha256: string,
-  overrides: Partial<SyncCustomVoiceRecord> = {},
-): SyncCustomVoiceRecord => ({
-  id,
-  name: `Voice ${id}`,
-  language: "en",
-  source: "designed",
-  description: "Warm voice",
-  refText: "Good evening.",
-  orbPalette: "sage",
-  orbSeed: 4.2,
-  durationSec: 4,
-  createdAt: "2026-12-17T10:00:00.000Z",
-  createdWith: {
-    providerId: "qwen3-tts-voice-design",
-    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
-  },
-  playbackEngine: "qwen3-tts-base",
-  audioSha256,
-  updatedAt: "2026-12-17T10:00:00.000Z",
-  deletedAt: null,
-  deviceId: "device-local",
-  ...overrides,
-});
 
 const emptyRecords = (): SyncRecords => ({
   books: [],
@@ -232,8 +206,10 @@ describe("Custom Voice audio blob propagation", () => {
     const blobStore = new BookBlobStore(createTempDir());
     const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const stored = blobStore.putVoiceBytes(wavBytes);
-    const active = makeVoice("voice-active", stored.sha256);
-    const tombstone = makeVoice("voice-tombstone", "d".repeat(64), {
+    const active = makeVoice({ id: "voice-active", audioSha256: stored.sha256 });
+    const tombstone = makeVoice({
+      id: "voice-tombstone",
+      audioSha256: "d".repeat(64),
       updatedAt: "2026-12-18T10:00:00.000Z",
       deletedAt: "2026-12-18T10:00:00.000Z",
     });
@@ -259,7 +235,7 @@ describe("Custom Voice audio blob propagation", () => {
     const transport = new FakeVoiceBlobTransport();
     const { context, onLibraryChanged } = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-remote", audioSha)]),
+      createFakeStorage([makeVoice({ id: "voice-remote", audioSha256: audioSha })]),
       transport,
     );
 
@@ -294,8 +270,8 @@ describe("Custom Voice audio blob propagation", () => {
     const { context, onLibraryChanged } = createPassContext(
       blobStore,
       createFakeStorage([
-        makeVoice("voice-local-failing", localStored.sha256),
-        makeVoice("voice-remote-ok", remoteSha),
+        makeVoice({ id: "voice-local-failing", audioSha256: localStored.sha256 }),
+        makeVoice({ id: "voice-remote-ok", audioSha256: remoteSha }),
       ]),
       transport,
     );
@@ -343,7 +319,10 @@ describe("Custom Voice audio blob propagation", () => {
     };
     const { context, onLibraryChanged } = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-good", goodSha), makeVoice("voice-bad", badSha)]),
+      createFakeStorage([
+        makeVoice({ id: "voice-good", audioSha256: goodSha }),
+        makeVoice({ id: "voice-bad", audioSha256: badSha }),
+      ]),
       transport,
     );
 
@@ -368,7 +347,7 @@ describe("Custom Voice audio blob propagation", () => {
     } as unknown as FakeVoiceBlobTransport;
     const missing = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-pending", "e".repeat(64))]),
+      createFakeStorage([makeVoice({ id: "voice-pending", audioSha256: "e".repeat(64) })]),
       incomplete,
     );
     await expect(createBookBlobPass(blobStore)(missing.context)).resolves.toEqual({
@@ -376,7 +355,7 @@ describe("Custom Voice audio blob propagation", () => {
     });
     const localOnly = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-local", stored.sha256)]),
+      createFakeStorage([makeVoice({ id: "voice-local", audioSha256: stored.sha256 })]),
       incomplete,
     );
     await expect(createBookBlobPass(blobStore)(localOnly.context)).resolves.toEqual({
@@ -402,7 +381,7 @@ describe("Custom Voice audio blob propagation", () => {
     failingTransport.scanFailure = { ok: false, error: { kind: "permission", code: "EACCES" } };
     const failing = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-scan", scanStored.sha256)]),
+      createFakeStorage([makeVoice({ id: "voice-scan", audioSha256: scanStored.sha256 })]),
       failingTransport,
     );
     await expect(createBookBlobPass(blobStore)(failing.context)).rejects.toMatchObject({
@@ -418,7 +397,7 @@ describe("Custom Voice audio blob propagation", () => {
     };
     const thrown = createPassContext(
       blobStore,
-      createFakeStorage([makeVoice("voice-throw", throwStored.sha256)]),
+      createFakeStorage([makeVoice({ id: "voice-throw", audioSha256: throwStored.sha256 })]),
       throwingTransport,
     );
     await expect(createBookBlobPass(blobStore)(thrown.context)).resolves.toEqual({
@@ -437,8 +416,8 @@ describe("Custom Voice audio blob propagation", () => {
     const aborting = createPassContext(
       blobStore,
       createFakeStorage([
-        makeVoice("voice-first", firstStored.sha256),
-        makeVoice("voice-second", secondStored.sha256),
+        makeVoice({ id: "voice-first", audioSha256: firstStored.sha256 }),
+        makeVoice({ id: "voice-second", audioSha256: secondStored.sha256 }),
       ]),
       abortingTransport,
     );
@@ -498,9 +477,9 @@ describe("Custom Voice audio blob propagation", () => {
     const { context } = createPassContext(
       blobStore,
       createFakeStorage([
-        makeVoice("voice-good", goodSha),
-        makeVoice("voice-wrong-filename", wrongFilenameSha),
-        makeVoice("voice-wrong-ext", wrongExtSha),
+        makeVoice({ id: "voice-good", audioSha256: goodSha }),
+        makeVoice({ id: "voice-wrong-filename", audioSha256: wrongFilenameSha }),
+        makeVoice({ id: "voice-wrong-ext", audioSha256: wrongExtSha }),
       ]),
       transport,
     );

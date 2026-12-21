@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import type { SyncRecords } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestVoiceWav } from "./helpers/custom-voice-fixtures.js";
@@ -237,5 +238,97 @@ describe("SQLite Custom Voice storage", () => {
       },
       playbackEngine: "qwen3-tts-base",
     });
+  });
+
+  it("normalizes whitespace in merged Custom Voice records and converges on repeat merges", async () => {
+    const { repo } = await openRepository();
+    const rawVoice = {
+      id: "voice-canonical",
+      name: "  Spaced Voice  ",
+      language: " de ",
+      source: "cloned" as const,
+      description: "  Warm studio voice  ",
+      refText: "  Guten Abend.  ",
+      orbPalette: "sage" as const,
+      orbSeed: 4.2,
+      durationSec: 4,
+      createdAt: "2026-12-17T10:00:00.000Z",
+      createdWith: null,
+      playbackEngine: "qwen3-tts-base" as const,
+      audioSha256: "c".repeat(64),
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "device-remote",
+    };
+    const makeRecords = (voices: SyncRecords["voices"]): SyncRecords => ({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [],
+      pronunciationEntries: [],
+      narrationSettings: [],
+      spokenPlaces: [],
+      voices,
+    });
+
+    expect(repo.writeSyncMerge(makeRecords([rawVoice]))).toBe(true);
+    const stored = repo.getStoredCustomVoice("voice-canonical");
+    expect(stored?.voice).toMatchObject({
+      id: "voice-canonical",
+      name: "Spaced Voice",
+      language: "de",
+      description: "Warm studio voice",
+      refText: "Guten Abend.",
+    });
+    const canonical = repo
+      .exportSyncRecords()
+      .voices.find((voice) => voice.id === "voice-canonical");
+    expect(canonical).toEqual({
+      id: "voice-canonical",
+      name: "Spaced Voice",
+      language: "de",
+      source: "cloned",
+      description: "Warm studio voice",
+      refText: "Guten Abend.",
+      orbPalette: "sage",
+      orbSeed: 4.2,
+      durationSec: 4,
+      createdAt: "2026-12-17T10:00:00.000Z",
+      createdWith: null,
+      playbackEngine: "qwen3-tts-base",
+      audioSha256: "c".repeat(64),
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "device-remote",
+    });
+    expect(
+      repo.writeSyncMerge(makeRecords([{ ...rawVoice, updatedAt: "2026-12-18T10:00:00.000Z" }])),
+    ).toBe(false);
+
+    const clearedOptionals = {
+      ...rawVoice,
+      name: "  Spaced Voice Updated ",
+      description: "   ",
+      refText: "  ",
+      updatedAt: "2026-12-19T10:00:00.000Z",
+      deviceId: "device-remote",
+    };
+    expect(repo.writeSyncMerge(makeRecords([clearedOptionals]))).toBe(true);
+    const cleared = repo.getStoredCustomVoice("voice-canonical");
+    expect(cleared?.voice).toMatchObject({ name: "Spaced Voice Updated" });
+    expect(cleared?.voice.description).toBeUndefined();
+    expect(cleared?.voice.refText).toBeUndefined();
+    const exportedCleared = repo
+      .exportSyncRecords()
+      .voices.find((voice) => voice.id === "voice-canonical");
+    expect(exportedCleared).not.toHaveProperty("description");
+    expect(exportedCleared).not.toHaveProperty("refText");
+    if (!exportedCleared) {
+      throw new Error("Expected canonical voice export");
+    }
+    expect(repo.writeSyncMerge(makeRecords([exportedCleared]))).toBe(false);
   });
 });

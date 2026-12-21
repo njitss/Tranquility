@@ -2,7 +2,6 @@ import type {
   SyncBookRecord,
   SyncBookmarkRecord,
   SyncCollectionRecord,
-  SyncCustomVoiceRecord,
   SyncHighlightPaletteRecord,
   SyncHighlightRecord,
   SyncNoteRecord,
@@ -14,6 +13,7 @@ import {
   compareSyncRecordWinners,
   mergeSyncRecords,
 } from "../src/main/core/sync-merge.js";
+import { makeVoice } from "./helpers/sync-snapshot-fixtures.js";
 
 const REAL_SHA = "a".repeat(64);
 
@@ -105,30 +105,6 @@ const makePalette = (
   updatedAt: "2000-01-01T00:00:00.000Z",
   deletedAt: null,
   deviceId: "00000000-0000-0000-0000-000000000000",
-  ...overrides,
-});
-
-const makeVoice = (
-  overrides: Partial<SyncCustomVoiceRecord> & Pick<SyncCustomVoiceRecord, "id">,
-): SyncCustomVoiceRecord => ({
-  name: "Calm Clara",
-  language: "en",
-  source: "designed",
-  description: "Warm studio voice",
-  refText: "Good evening.",
-  orbPalette: "sage",
-  orbSeed: 4.2,
-  durationSec: 7,
-  createdAt: "2026-12-17T10:00:00.000Z",
-  createdWith: {
-    providerId: "qwen3-tts-voice-design",
-    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
-  },
-  playbackEngine: "qwen3-tts-base",
-  audioSha256: REAL_SHA,
-  updatedAt: "2026-12-17T10:00:00.000Z",
-  deletedAt: null,
-  deviceId: "device-a",
   ...overrides,
 });
 
@@ -549,6 +525,7 @@ describe("pure sync record merge", () => {
       makeVoice({
         id: "voice-1",
         name: "Remote Tombstone",
+        audioSha256: REAL_SHA,
         updatedAt: "2026-12-18T10:00:00.000Z",
         deletedAt: "2026-12-18T10:00:00.000Z",
         deviceId: "device-b",

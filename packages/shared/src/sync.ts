@@ -25,8 +25,11 @@ import {
 import {
   CUSTOM_VOICE_PLAYBACK_ENGINE,
   CustomVoiceIdSchema,
+  CustomVoiceLanguageSchema,
+  CustomVoiceNameSchema,
   CustomVoiceProvenanceSchema,
   CustomVoiceSourceSchema,
+  OptionalNormalizedTextSchema,
   OrbPaletteSchema,
 } from "./voices.js";
 
@@ -287,11 +290,11 @@ export type SyncPronunciationEntryRecord = z.infer<typeof SyncPronunciationEntry
 export const SyncCustomVoiceRecordSchema = z
   .object({
     id: CustomVoiceIdSchema,
-    name: z.string().min(1),
-    language: z.string().min(1),
+    name: CustomVoiceNameSchema,
+    language: CustomVoiceLanguageSchema,
     source: CustomVoiceSourceSchema,
-    description: z.string().min(1).optional(),
-    refText: z.string().min(1).optional(),
+    description: OptionalNormalizedTextSchema,
+    refText: OptionalNormalizedTextSchema,
     orbPalette: OrbPaletteSchema,
     orbSeed: z.number().min(1.0).max(12.0),
     durationSec: z.number().positive(),
