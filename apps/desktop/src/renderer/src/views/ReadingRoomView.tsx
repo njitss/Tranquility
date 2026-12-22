@@ -549,6 +549,20 @@ export function ReadingRoomView({
     Record<string, ModelDownloadProgressEvent>
   >({});
   const [narrationPopoverOpen, setNarrationPopoverOpen] = useState(false);
+  const refreshNarrationCustomVoiceIds = useCallback((isActive: () => boolean) => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.listCustomVoices !== "function") {
+      return;
+    }
+    void bridge
+      .listCustomVoices()
+      .then((voices) => {
+        if (isActive()) {
+          setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchState, setSearchState] = useState<BookSearchState>(() =>
     createIdleBookSearchState(),
@@ -721,6 +735,7 @@ export function ReadingRoomView({
             }
           })
           .catch(() => {});
+        refreshNarrationCustomVoiceIds(() => active);
         return;
       }
 
@@ -804,7 +819,7 @@ export function ReadingRoomView({
       active = false;
       unsubLibrary?.();
     };
-  }, [repository, bookId]);
+  }, [repository, bookId, refreshNarrationCustomVoiceIds]);
 
   useEffect(() => {
     if (!canvasNode || typeof ResizeObserver === "undefined") {
@@ -949,20 +964,11 @@ export function ReadingRoomView({
         })
         .catch(() => {});
     }
-    if (typeof bridge.listCustomVoices === "function") {
-      void bridge
-        .listCustomVoices()
-        .then((voices) => {
-          if (active && Array.isArray(voices)) {
-            setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
-          }
-        })
-        .catch(() => {});
-    }
+    refreshNarrationCustomVoiceIds(() => active);
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshNarrationCustomVoiceIds]);
 
   useEffect(() => {
     if (!isFoliateBook) {

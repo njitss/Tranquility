@@ -4,6 +4,8 @@ import type {
   SyncSnapshotRecordsV1,
   SyncSnapshotRecordsV2,
   SyncSnapshotRecordsV3,
+  SyncSnapshotRecordsV4,
+  SyncSnapshotRecordsV5,
 } from "@tranquility/shared";
 
 export interface SyncRecordMergeMetadata {
@@ -100,6 +102,8 @@ function mergeEntityRecords<T extends SyncRecordMergeMetadata>(
 export type SyncMergeRecordSet =
   | SyncRecords
   | SyncSnapshotRecords
+  | SyncSnapshotRecordsV5
+  | SyncSnapshotRecordsV4
   | SyncSnapshotRecordsV3
   | SyncSnapshotRecordsV2
   | SyncSnapshotRecordsV1;
@@ -109,6 +113,7 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
   const pronunciationRecordSets: Array<SyncRecords["pronunciationEntries"]> = [];
   const narrationSettingsRecordSets: Array<SyncRecords["narrationSettings"]> = [];
   const spokenPlacesRecordSets: Array<SyncRecords["spokenPlaces"]> = [];
+  const voiceRecordSets: Array<SyncRecords["voices"]> = [];
   for (const records of recordSets) {
     if ("highlightPalette" in records) {
       highlightPaletteRecordSets.push(records.highlightPalette);
@@ -121,6 +126,9 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
     }
     if ("spokenPlaces" in records) {
       spokenPlacesRecordSets.push(records.spokenPlaces);
+    }
+    if ("voices" in records) {
+      voiceRecordSets.push(records.voices);
     }
   }
   return {
@@ -140,5 +148,6 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
     pronunciationEntries: mergeEntityRecords(pronunciationRecordSets),
     narrationSettings: mergeEntityRecords(narrationSettingsRecordSets),
     spokenPlaces: mergeEntityRecords(spokenPlacesRecordSets),
+    voices: mergeEntityRecords(voiceRecordSets),
   };
 }

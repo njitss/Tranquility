@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
-  type CustomVoice,
+  CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
-  type TranquilityBridge,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeFloat32To24kMonoWav } from "../src/renderer/src/lib/wav-encoder.js";
@@ -16,84 +17,13 @@ import {
   stubMediaDevices,
   stubPlaybackAudio,
 } from "./helpers/audio-mocks.js";
-
-function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
-  return {
-    workerConnected: true,
-    workerHealth: {
-      status: "ok",
-      version: "0.1.0",
-      pid: 1,
-      mock_mode: false,
-      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-      active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-      playback_state: "idle",
-    },
-    providers: {
-      stt: [],
-      tts: [
-        {
-          id: "qwen3-tts-base",
-          name: "Custom Voices",
-          kind: "tts",
-          installed: true,
-          capabilities: {
-            streaming_input: false,
-            streaming_output: true,
-            native_speed: false,
-            native_pitch: false,
-            expressiveness: true,
-            voice_cloning: true,
-            offline: true,
-          },
-          supported_languages: ["en", "de"],
-          voices: [],
-          models: [],
-        },
-      ],
-    },
-    overlay: {
-      phase: "idle",
-      subtitle: null,
-      sessionId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: null,
-    },
-    permissions: {
-      microphone: "granted",
-      accessibility: "granted",
-      inputMonitoring: "granted",
-      postEvent: "granted",
-    },
-    readAloudShortcut: {
-      active: "Option+Fn",
-      optionFnAvailable: true,
-      fallbackAvailable: true,
-      optionFnReason: null,
-    },
-    modelDownloads: {},
-    ...overrides,
-  };
-}
-
-function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
-  return {
-    id: "voice-1",
-    name: "Calm Clara",
-    language: "en",
-    source: "designed",
-    description: "Warm British studio voice",
-    refText: "Good evening.",
-    orbPalette: "sage",
-    orbSeed: 4.2,
-    durationSec: 7.0,
-    createdAt: "2026-12-17T10:00:00.000Z",
-    updatedAt: "2026-12-17T10:00:00.000Z",
-    ...overrides,
-  };
-}
+import { createTestDesktopState } from "./helpers/bridge-factory.js";
+import {
+  createTestCustomVoice,
+  createTestQwen3BaseProvider,
+  createTestVoiceDesignBridge,
+  createTestWorkerHealth,
+} from "./helpers/voice-design-fixtures.js";
 
 describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
   afterEach(() => {
@@ -101,7 +31,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
-    const voice = makeSampleVoice();
+    const voice = createTestCustomVoice();
     const listCustomVoices = vi.fn().mockResolvedValue([voice]);
     const updateCustomVoice = vi
       .fn()
@@ -110,14 +40,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const getCustomVoiceAudio = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices,
-      updateCustomVoice,
-      deleteCustomVoice,
-      getCustomVoiceAudio,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices,
+        updateCustomVoice,
+        deleteCustomVoice,
+        getCustomVoiceAudio,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -133,7 +63,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       "true",
     );
 
-    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     expect(within(card).getByText("English")).toBeInTheDocument();
     expect(card.querySelector("canvas[data-voice-orb='sage']")).not.toBeNull();
     fireEvent.click(card);
@@ -174,7 +104,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     });
 
     // Reopen and Discard with confirmation
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const discardDialog = await screen.findByRole("dialog");
     fireEvent.click(within(discardDialog).getByRole("button", { name: /^Discard$/i }));
     await act(async () => {
@@ -183,18 +113,235 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(deleteCustomVoice).toHaveBeenCalledWith("voice-1");
   });
 
-  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
-    const voice = makeSampleVoice({ id: "voice-mock" });
-    const mockOnlyState = makeBaseState({
-      workerHealth: {
-        status: "ok",
-        version: "0.1.0",
-        pid: 1,
-        mock_mode: true,
-        active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-        active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-        playback_state: "idle",
+  it("shows Custom Voice provenance labels and passive missing-Model status without starting downloads", async () => {
+    const designed = createTestCustomVoice({ id: "voice-designed", name: "Designed Voice" });
+    const clonedInstalled = createTestCustomVoice({
+      id: "voice-cloned-installed",
+      name: "Cloned Installed",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
       },
+    });
+    const clonedMissing = createTestCustomVoice({
+      id: "voice-cloned-missing",
+      name: "Cloned Missing",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+      },
+    });
+    const clonedWithoutModel = createTestCustomVoice({
+      id: "voice-cloned-no-model",
+      name: "Cloned Without Model",
+      source: "cloned",
+      createdWith: null,
+    });
+    const clonedUnknown = createTestCustomVoice({
+      id: "voice-cloned-unknown",
+      name: "Cloned Unknown",
+      source: "cloned",
+      createdWith: { providerId: "other-engine", modelId: "other/model" },
+    });
+
+    const state = createTestDesktopState({
+      workerHealth: createTestWorkerHealth({ voice_design_model_installed: true }),
+      providers: {
+        stt: [],
+        tts: [createTestQwen3BaseProvider({ installed1_7B: true, installed0_6B: false })],
+      },
+    });
+    const loadModel = vi.fn();
+    const deleteModelCache = vi.fn();
+    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      state,
+      overrides: {
+        listCustomVoices: vi
+          .fn()
+          .mockResolvedValue([
+            designed,
+            clonedInstalled,
+            clonedMissing,
+            clonedWithoutModel,
+            clonedUnknown,
+          ]),
+        loadModel,
+        deleteModelCache,
+      },
+    });
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const designedCard = await screen.findByRole("button", { name: /^Designed Voice\b/i });
+    expect(
+      within(designedCard).getByText("Created with Qwen3-TTS Voice Design"),
+    ).toBeInTheDocument();
+    expect(within(designedCard).queryByText("Model not installed")).toBeNull();
+
+    // Voice Design installation status comes from worker health, not a provider descriptor.
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          ...state,
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: false }),
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+    act(() => {
+      emitState(state);
+    });
+    expect(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    const installedCard = screen.getByRole("button", { name: /^Cloned Installed\b/i });
+    expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();
+    expect(within(installedCard).queryByText("Model not installed")).toBeNull();
+
+    const missingCard = screen.getByRole("button", { name: /^Cloned Missing\b/i });
+    expect(within(missingCard).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(missingCard).getByText("Model not installed")).toBeInTheDocument();
+
+    const noModelCard = screen.getByRole("button", { name: /^Cloned Without Model\b/i });
+    expect(within(noModelCard).getByText("Created without a Base Model")).toBeInTheDocument();
+    expect(within(noModelCard).queryByText("Model not installed")).toBeNull();
+
+    const unknownCard = screen.getByRole("button", { name: /^Cloned Unknown\b/i });
+    expect(within(unknownCard).getByText("Created with other/model")).toBeInTheDocument();
+    expect(within(unknownCard).getByText("Model not installed")).toBeInTheDocument();
+
+    // Opening a voice with a missing Model shows the passive status and only activates through settings.
+    fireEvent.click(missingCard);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(dialog).getByText("Model not installed")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+        voiceId: "voice-cloned-missing",
+      },
+    });
+    expect(loadModel).not.toHaveBeenCalled();
+    expect(deleteModelCache).not.toHaveBeenCalled();
+  });
+
+  it("suppresses missing-Model status until worker Model availability is known", async () => {
+    const designed = createTestCustomVoice({ id: "voice-designed", name: "Designed Voice" });
+    const clonedMissing = createTestCustomVoice({
+      id: "voice-cloned-missing",
+      name: "Cloned Missing",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+      },
+    });
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        getState: vi.fn(() => new Promise<DesktopAppState>(() => {})),
+        listCustomVoices: vi.fn().mockResolvedValue([designed, clonedMissing]),
+      },
+    });
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const designedCard = await screen.findByRole("button", { name: /^Designed Voice\b/i });
+    expect(within(designedCard).queryByText("Model not installed")).toBeNull();
+    expect(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          workerConnected: false,
+          workerHealth: null,
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    const providers = {
+      stt: [],
+      tts: [createTestQwen3BaseProvider()],
+    };
+
+    // Older worker health without Voice Design availability suppresses that passive status.
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: undefined }),
+          providers,
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
+
+    act(() => {
+      emitState(
+        createTestDesktopState({
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: false }),
+          providers,
+        }),
+      );
+    });
+    expect(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).getByText(
+        "Model not installed",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
+    const voice = createTestCustomVoice({ id: "voice-mock" });
+    const mockOnlyState = createTestDesktopState({
+      workerHealth: createTestWorkerHealth({ mock_mode: true }),
       providers: { stt: [], tts: [] },
     });
     const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
@@ -207,11 +354,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
         voiceId: "voice-mock",
       },
     };
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(mockOnlyState),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      state: mockOnlyState,
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
 
     const { rerender } = render(
       <VoiceDesignView
@@ -221,7 +369,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     fireEvent.click(card);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
@@ -246,15 +394,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
 
     // Preserves 0.6B base model when user already selected qwen3-tts-base 0.6B
     onUpdateSettings.mockClear();
+    const { bridge: baseModelBridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
     rerender(
       <VoiceDesignView
-        bridge={
-          {
-            getState: vi.fn().mockResolvedValue(makeBaseState()),
-            onStateChanged: vi.fn().mockReturnValue(() => {}),
-            listCustomVoices: vi.fn().mockResolvedValue([voice]),
-          } as unknown as TranquilityBridge
-        }
+        bridge={baseModelBridge}
         settings={{
           ...DEFAULT_APP_SETTINGS,
           tts: {
@@ -271,7 +418,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     await act(async () => {
       await Promise.resolve();
     });
-    fireEvent.click(screen.getByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Calm Clara\b/i }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
     });
@@ -294,15 +441,17 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     });
     stubAudioContext({ decodeAudioData: decodeAudioMock });
 
-    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice({ source: "cloned" }));
+    const createCustomVoice = vi
+      .fn()
+      .mockResolvedValue(createTestCustomVoice({ source: "cloned" }));
     const requestMicrophonePermission = vi.fn().mockResolvedValue("denied");
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      createCustomVoice,
-      requestMicrophonePermission,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        createCustomVoice,
+        requestMicrophonePermission,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -361,7 +510,6 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   it("hides in-box suggestion pills on input, runs Design -> Generate Preview -> Save, and guards short previews", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const previewB64 = Buffer.from(wavBytes).toString("base64");
-    let stateListener: ((state: DesktopAppState) => void) | null = null;
 
     const previewVoiceDesign = vi
       .fn()
@@ -382,19 +530,16 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
       cancelled: true,
     });
-    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice());
+    const createCustomVoice = vi.fn().mockResolvedValue(createTestCustomVoice());
 
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockImplementation((listener) => {
-        stateListener = listener;
-        return () => {};
-      }),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      previewVoiceDesign,
-      cancelModelDownload,
-      createCustomVoice,
-    } as unknown as TranquilityBridge;
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        previewVoiceDesign,
+        cancelModelDownload,
+        createCustomVoice,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -421,8 +566,8 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
 
     // Simulate inline VoiceDesign download progress + Cancel button
     act(() => {
-      stateListener?.(
-        makeBaseState({
+      emitState(
+        createTestDesktopState({
           modelDownloads: {
             "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
               type: "model_download_progress",
@@ -483,7 +628,6 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   it("surfaces workspace errors for missing fields, invalid uploads/drops, preview/save failures, download cancellation, and audition playback", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const previewB64 = Buffer.from(wavBytes).toString("base64");
-    let stateListener: ((state: DesktopAppState) => void) | null = null;
     const previewVoiceDesign = vi
       .fn()
       .mockRejectedValueOnce(new Error("preview failed"))
@@ -495,17 +639,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       });
     const createCustomVoice = vi.fn().mockRejectedValue(new Error("save failed"));
     const cancelModelDownload = vi.fn().mockRejectedValue(new Error("cancel failed"));
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockImplementation((listener) => {
-        stateListener = listener;
-        return () => {};
-      }),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      previewVoiceDesign,
-      createCustomVoice,
-      cancelModelDownload,
-    } as unknown as TranquilityBridge;
+    const { bridge, emitState } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        previewVoiceDesign,
+        createCustomVoice,
+        cancelModelDownload,
+      },
+    });
 
     const { fakeAudio } = stubPlaybackAudio();
     fakeAudio.play.mockRejectedValueOnce(new Error("playback failed"));
@@ -572,8 +713,8 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(await screen.findByRole("alert")).toHaveTextContent("preview failed");
 
     act(() => {
-      stateListener?.(
-        makeBaseState({
+      emitState(
+        createTestDesktopState({
           modelDownloads: {
             "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
               type: "model_download_progress",
@@ -630,12 +771,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
     stubMediaDevices({ getUserMedia });
     const audioContext = stubAudioContext();
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([]),
-      requestMicrophonePermission: vi.fn().mockResolvedValue("granted"),
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([]),
+        requestMicrophonePermission: vi.fn().mockResolvedValue("granted"),
+      },
+    });
 
     const { unmount } = render(
       <VoiceDesignView
@@ -678,7 +819,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("exercises SavedVoiceModal playback, edit cancel, and update/activate/delete failures", async () => {
-    const voice = makeSampleVoice({ description: undefined, refText: undefined });
+    const voice = createTestCustomVoice({ description: undefined, refText: undefined });
     const { fakeAudio } = stubPlaybackAudio();
     const getCustomVoiceAudio = vi
       .fn()
@@ -687,14 +828,14 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const updateCustomVoice = vi.fn().mockRejectedValueOnce(new Error("update failed"));
     const deleteCustomVoice = vi.fn().mockRejectedValueOnce(new Error("delete failed"));
     const onUpdateSettings = vi.fn().mockRejectedValueOnce(new Error("activate failed"));
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-      getCustomVoiceAudio,
-      updateCustomVoice,
-      deleteCustomVoice,
-    } as unknown as TranquilityBridge;
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+        getCustomVoiceAudio,
+        updateCustomVoice,
+        deleteCustomVoice,
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -704,7 +845,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const dialog = await screen.findByRole("dialog");
 
     await act(async () => {
@@ -749,12 +890,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
   });
 
   it("handles missing optional Custom Voice bridges during modal playback, edit, and discard", async () => {
-    const voice = makeSampleVoice();
-    const bridge = {
-      getState: vi.fn().mockResolvedValue(makeBaseState()),
-      onStateChanged: vi.fn().mockReturnValue(() => {}),
-      listCustomVoices: vi.fn().mockResolvedValue([voice]),
-    } as unknown as TranquilityBridge;
+    const voice = createTestCustomVoice();
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices: vi.fn().mockResolvedValue([voice]),
+      },
+    });
 
     render(
       <VoiceDesignView
@@ -764,7 +905,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const dialog = await screen.findByRole("dialog");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play voice preview" }));
@@ -792,5 +933,46 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       "Custom Voice delete bridge is unavailable.",
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("refreshes Saved Voices when a synced Library change arrives", async () => {
+    const syncedVoice = createTestCustomVoice({
+      id: "voice-synced",
+      name: "Synced Voice",
+    });
+    let libraryListener: ((event: { kind: string }) => void) | null = null;
+    const listCustomVoices = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([syncedVoice]);
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices,
+        onLibraryChanged: vi.fn((listener) => {
+          libraryListener = listener;
+          return () => {};
+        }),
+      },
+    });
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(listCustomVoices).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole("group", { name: "Synced Voice Custom Voice" })).toBeNull();
+
+    await act(async () => {
+      libraryListener?.({ kind: "library" });
+    });
+    const syncedCard = await screen.findByRole("group", {
+      name: "Synced Voice Custom Voice",
+    });
+    expect(
+      within(syncedCard).getByRole("button", { name: "Export “Synced Voice”" }),
+    ).toBeInTheDocument();
+    expect(listCustomVoices).toHaveBeenCalledTimes(2);
   });
 });

@@ -79,6 +79,10 @@ async def test_voice_design_preview_mock_mode_returns_deterministic_24khz_wav() 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            health = await client.get("/health", headers=headers)
+            assert health.status_code == 200
+            assert health.json()["voice_design_model_installed"] is False
+
             unauth = await client.post(
                 "/v1/tts/voice-design/preview",
                 json={"text": "Hello.", "instruct": "Warm voice."},
@@ -132,6 +136,33 @@ async def test_voice_design_preview_mock_mode_returns_deterministic_24khz_wav() 
             assert sampwidth == 2
             assert rate == 24000
             assert nframes / rate == pytest.approx(body1["duration_sec"], abs=1e-3)
+
+
+@pytest.mark.asyncio
+async def test_health_reports_voice_design_model_installation_status() -> None:
+    token = "vd-health-token"
+    installed = {"value": False}
+    previewer = Qwen3VoiceDesignPreviewer(
+        cache_probe=lambda _model_id: installed["value"],
+    )
+    app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=ProviderRegistry(),
+        voice_design=previewer,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            before = await client.get("/health", headers=headers)
+            assert before.status_code == 200
+            assert before.json()["voice_design_model_installed"] is False
+
+            installed["value"] = True
+            after = await client.get("/health", headers=headers)
+            assert after.status_code == 200
+            assert after.json()["voice_design_model_installed"] is True
 
 
 @pytest.mark.asyncio

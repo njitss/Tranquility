@@ -124,6 +124,41 @@ def test_voice_store_loads_refreshes_and_validates_bundles(
     assert store.get_voice(".") is None
 
 
+def test_voice_store_tolerates_provenance_and_playback_engine_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voices_dir = tmp_path / "voices"
+    voices_dir.mkdir()
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
+    store = VoiceStore()
+
+    designed_dir = _create_voice_bundle(voices_dir, "designed-rich", source="designed")
+    designed_payload = json.loads((designed_dir / "voice.json").read_text(encoding="utf-8"))
+    designed_payload["createdWith"] = {
+        "providerId": "qwen3-tts-voice-design",
+        "modelId": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+    }
+    designed_payload["playbackEngine"] = "qwen3-tts-base"
+    (designed_dir / "voice.json").write_text(json.dumps(designed_payload), encoding="utf-8")
+
+    cloned_dir = _create_voice_bundle(
+        voices_dir, "cloned-rich", name="Cloned Voice", source="cloned", ref_text=None
+    )
+    cloned_payload = json.loads((cloned_dir / "voice.json").read_text(encoding="utf-8"))
+    cloned_payload["createdWith"] = None
+    cloned_payload["playbackEngine"] = "qwen3-tts-base"
+    (cloned_dir / "voice.json").write_text(json.dumps(cloned_payload), encoding="utf-8")
+
+    voices = store.list_voices()
+    assert [voice.id for voice in voices] == ["cloned-rich", "designed-rich"]
+    designed = store.get_voice("designed-rich")
+    assert designed is not None
+    assert designed.to_descriptor().name == "Warm Narrator"
+    cloned = store.get_voice("cloned-rich")
+    assert cloned is not None
+    assert cloned.reference_wav_path == cloned_dir / "reference.wav"
+
+
 def test_voice_store_rejects_corrupt_wav_zero_frame_wav_and_symlink_escapes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

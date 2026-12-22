@@ -11,6 +11,7 @@ import {
   SYNC_SNAPSHOT_FORMAT_VERSION,
   SyncHighlightPaletteRecordSchema,
   SyncSnapshotRecordsSchema,
+  SyncSnapshotRecordsV5Schema,
   SyncSnapshotSchema,
 } from "../src/index.js";
 
@@ -42,6 +43,9 @@ const baseRecords = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const v6Records = (overrides: Record<string, unknown> = {}) =>
+  baseRecords({ voices: [], ...overrides });
+
 const manifest = (formatVersion: number) => ({
   format: LIBRARY_BACKUP_FORMAT,
   formatVersion,
@@ -56,14 +60,14 @@ const manifest = (formatVersion: number) => ({
 });
 
 describe("sync format v4 Highlight Palette contracts", () => {
-  it("bumps snapshot and backup versions together to the current version", () => {
-    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(LIBRARY_BACKUP_FORMAT_VERSION);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
-    expect(LibraryBackupManifestSchema.parse(manifest(5)).formatVersion).toBe(5);
-    for (const version of [1, 2, 3, 4, 5]) {
+  it("advances both the sync snapshot and Library backup formats to 6", () => {
+    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(6);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(6);
+    expect(LibraryBackupManifestSchema.parse(manifest(6)).formatVersion).toBe(6);
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       expect(LibraryBackupManifestSchema.safeParse(manifest(version)).success).toBe(true);
     }
-    expect(LibraryBackupManifestSchema.safeParse(manifest(6)).success).toBe(false);
+    expect(LibraryBackupManifestSchema.safeParse(manifest(7)).success).toBe(false);
   });
 
   it("requires records.highlightPalette in v4 and accepts tombstones or zero-active arrays", () => {
@@ -86,7 +90,9 @@ describe("sync format v4 Highlight Palette contracts", () => {
       }),
     };
     expect(SyncSnapshotSchema.parse(v4)).toEqual(v4);
-    expect(SyncSnapshotRecordsSchema.parse(v4.records).highlightPalette).toHaveLength(2);
+    expect(SyncSnapshotRecordsV5Schema.parse(v4.records).highlightPalette).toHaveLength(2);
+    expect(SyncSnapshotRecordsSchema.safeParse(v4.records).success).toBe(false);
+    expect(SyncSnapshotRecordsSchema.safeParse(v6Records()).success).toBe(true);
     expect(
       SyncSnapshotSchema.safeParse({
         ...v4,
@@ -116,7 +122,8 @@ describe("sync format v4 Highlight Palette contracts", () => {
         }),
       }).success,
     ).toBe(true);
-    expect(LibraryBackupRecordsSchema.safeParse(baseRecords()).success).toBe(true);
+    expect(LibraryBackupRecordsSchema.safeParse(baseRecords()).success).toBe(false);
+    expect(LibraryBackupRecordsSchema.safeParse(v6Records()).success).toBe(true);
     expect(
       LibraryBackupRecordsSchema.safeParse({
         books: [],
@@ -137,11 +144,11 @@ describe("sync format v4 Highlight Palette contracts", () => {
       paletteRecord({ id: `hlc-${String(index).padStart(4, "0")}-duplicate` }),
     );
     expect(
-      SyncSnapshotRecordsSchema.safeParse(baseRecords({ highlightPalette: maxed })).success,
+      SyncSnapshotRecordsSchema.safeParse(v6Records({ highlightPalette: maxed })).success,
     ).toBe(true);
     expect(
       SyncSnapshotRecordsSchema.safeParse(
-        baseRecords({
+        v6Records({
           highlightPalette: [...maxed, paletteRecord({ id: "hlc-over-cap" })],
         }),
       ).success,

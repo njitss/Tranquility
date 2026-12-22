@@ -1,10 +1,18 @@
-import type {
-  AppSettings,
-  CustomVoice,
-  DesktopAppState,
-  ModelDownloadProgressEvent,
-  PartialAppSettings,
-  TranquilityBridge,
+import {
+  type AppSettings,
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
+  CUSTOM_VOICE_DESIGN_MODEL_ID,
+  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+  CUSTOM_VOICE_IMPORT_FAILED_MESSAGE,
+  type CustomVoice,
+  type CustomVoiceImportOutcome,
+  type DesktopAppState,
+  type ModelDownloadProgressEvent,
+  type PartialAppSettings,
+  type TranquilityBridge,
+  customVoiceImportApplied,
 } from "@tranquility/shared";
 import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -19,19 +27,30 @@ import {
 import { CloneFromAudioCard } from "./voice-design/CloneFromAudioCard.js";
 import { PreviewSaveCard } from "./voice-design/PreviewSaveCard.js";
 import { SavedVoiceModal } from "./voice-design/SavedVoiceModal.js";
-import { SavedVoicesSection } from "./voice-design/SavedVoicesSection.js";
+import {
+  SavedVoicesSection,
+  type VoiceTransferFeedback,
+} from "./voice-design/SavedVoicesSection.js";
 import { VoicePromptCard } from "./voice-design/VoicePromptCard.js";
 import type { ActiveVoiceTake } from "./voice-design/types.js";
 
-const VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
-const VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
-const VOICE_DESIGN_DOWNLOAD_KEY = `${VOICE_DESIGN_PROVIDER_ID}:${VOICE_DESIGN_MODEL_ID}`;
-
-const QWEN3_BASE_PROVIDER_ID = "qwen3-tts-base";
-const QWEN3_BASE_DEFAULT_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
+const VOICE_DESIGN_DOWNLOAD_KEY = `${CUSTOM_VOICE_DESIGN_PROVIDER_ID}:${CUSTOM_VOICE_DESIGN_MODEL_ID}`;
 
 const DEFAULT_PREVIEW_SENTENCE =
   "In a quiet library, every well-turned phrase settles clearly on the ear.";
+
+function formatImportOutcomeMessage(outcome: CustomVoiceImportOutcome): string {
+  switch (outcome.status) {
+    case "imported":
+      return `“${outcome.voiceName}” was imported from “${outcome.fileName}”.`;
+    case "imported-copy":
+      return `“${outcome.voiceName}” was imported as a new copy from “${outcome.fileName}”.`;
+    case "skipped-identical":
+      return `“${outcome.voiceName}” is already saved; “${outcome.fileName}” was skipped.`;
+    case "rejected":
+      return `“${outcome.fileName}” couldn't be imported: ${outcome.message}`;
+  }
+}
 
 export interface VoiceDesignViewProps {
   bridge?: TranquilityBridge;
@@ -46,6 +65,8 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const [voices, setVoices] = useState<CustomVoice[]>([]);
   const [desktopState, setDesktopState] = useState<DesktopAppState | null>(null);
   const [savedOpen, setSavedOpen] = useState(true);
+  const [voiceFeedback, setVoiceFeedback] = useState<VoiceTransferFeedback | null>(null);
+  const [importingVoices, setImportingVoices] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(true);
   const [designOpen, setDesignOpen] = useState(true);
   const [previewSaveOpen, setPreviewSaveOpen] = useState(true);
@@ -124,9 +145,18 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
             }
           })
         : undefined;
+    const unsubLibrary =
+      typeof bridge.onLibraryChanged === "function"
+        ? bridge.onLibraryChanged((event) => {
+            if (event.kind === "library") {
+              void refreshVoices();
+            }
+          })
+        : undefined;
     return () => {
       active = false;
       unsubState?.();
+      unsubLibrary?.();
     };
   }, [bridge, refreshVoices]);
 
@@ -160,20 +190,20 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const isVoiceActive = (voice: CustomVoice): boolean =>
     Boolean(
       settings &&
-        (settings.tts.providerId === QWEN3_BASE_PROVIDER_ID ||
+        (settings.tts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID ||
           settings.tts.providerId === "mock-tts") &&
         settings.tts.voiceId === voice.id,
     );
 
   const activateCustomVoice = async (voice: CustomVoice) => {
     const hasBaseEngine = desktopState?.providers.tts.some(
-      (provider) => provider.id === QWEN3_BASE_PROVIDER_ID,
+      (provider) => provider.id === CUSTOM_VOICE_BASE_PROVIDER_ID,
     );
     const useMockEngine = Boolean(desktopState?.workerHealth?.mock_mode && !hasBaseEngine);
     const preservedBaseModelId =
-      settings?.tts.providerId === QWEN3_BASE_PROVIDER_ID && settings.tts.modelId
+      settings?.tts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID && settings.tts.modelId
         ? settings.tts.modelId
-        : QWEN3_BASE_DEFAULT_MODEL_ID;
+        : CUSTOM_VOICE_BASE_1_7B_MODEL_ID;
     await onUpdateSettings({
       tts: useMockEngine
         ? {
@@ -182,7 +212,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
             voiceId: voice.id,
           }
         : {
-            providerId: QWEN3_BASE_PROVIDER_ID,
+            providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
             modelId: preservedBaseModelId,
             voiceId: voice.id,
           },
@@ -354,8 +384,8 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const handleCancelVoiceDesignDownload = async () => {
     try {
       await bridge?.cancelModelDownload?.({
-        provider_id: VOICE_DESIGN_PROVIDER_ID,
-        model_id: VOICE_DESIGN_MODEL_ID,
+        provider_id: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+        model_id: CUSTOM_VOICE_DESIGN_MODEL_ID,
       });
     } catch {
       // Download cancel state propagates cleanly via onStateChanged.
@@ -458,6 +488,86 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     }
   };
 
+  const handleExportVoice = async (voice: CustomVoice) => {
+    if (!bridge?.exportCustomVoice) {
+      setVoiceFeedback({ tone: "error", messages: ["Export is unavailable."] });
+      return;
+    }
+    setVoiceFeedback(null);
+    try {
+      const result = await bridge.exportCustomVoice(voice.id);
+      if (!mountedRef.current) {
+        return;
+      }
+      if (result.status === "exported") {
+        setVoiceFeedback({ tone: "status", messages: [`“${voice.name}” was exported.`] });
+      } else if (result.status === "cancelled") {
+        setVoiceFeedback({ tone: "status", messages: ["Export cancelled."] });
+      } else {
+        setVoiceFeedback({ tone: "error", messages: [result.message] });
+      }
+    } catch {
+      if (mountedRef.current) {
+        setVoiceFeedback({
+          tone: "error",
+          messages: [CUSTOM_VOICE_EXPORT_FAILED_MESSAGE],
+        });
+      }
+    }
+  };
+
+  const handleImportVoices = async () => {
+    if (!bridge?.importCustomVoices) {
+      setVoiceFeedback({ tone: "error", messages: ["Import is unavailable."] });
+      return;
+    }
+    if (importingVoices) {
+      return;
+    }
+    setVoiceFeedback(null);
+    setImportingVoices(true);
+    try {
+      const result = await bridge.importCustomVoices();
+      if (!mountedRef.current) {
+        return;
+      }
+      if (result.status === "cancelled") {
+        setVoiceFeedback({ tone: "status", messages: ["Import cancelled."] });
+        return;
+      }
+      if (result.status === "error") {
+        setVoiceFeedback({ tone: "error", messages: [result.message] });
+        return;
+      }
+      if (result.outcomes.length === 0) {
+        setVoiceFeedback({
+          tone: "status",
+          messages: ["No Custom Voices were imported."],
+        });
+        return;
+      }
+      const hasRejected = result.outcomes.some((outcome) => outcome.status === "rejected");
+      setVoiceFeedback({
+        tone: hasRejected ? "error" : "status",
+        messages: result.outcomes.map(formatImportOutcomeMessage),
+      });
+      if (customVoiceImportApplied(result)) {
+        await refreshVoices();
+      }
+    } catch {
+      if (mountedRef.current) {
+        setVoiceFeedback({
+          tone: "error",
+          messages: [CUSTOM_VOICE_IMPORT_FAILED_MESSAGE],
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setImportingVoices(false);
+      }
+    }
+  };
+
   const downloadPercent = Math.min(100, Math.max(0, Math.round(voiceDesignDownload?.percent ?? 0)));
   const showDownloadBar =
     voiceDesignDownload?.state === "downloading" || voiceDesignDownload?.state === "loading";
@@ -469,6 +579,14 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     bridge?.createCustomVoice && takeDurationValid && voiceName.trim() && !saving,
   );
   const activeVoice = voices.find((voice) => isVoiceActive(voice)) ?? null;
+  const modelAvailability =
+    desktopState?.workerConnected === true
+      ? {
+          providers: desktopState.providers.tts,
+          voiceDesignModelInstalled: desktopState.workerHealth?.voice_design_model_installed,
+          mockMode: desktopState.workerHealth?.mock_mode === true,
+        }
+      : null;
 
   return (
     <section
@@ -486,10 +604,15 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoicesSection
         voices={voices}
+        modelAvailability={modelAvailability}
         open={savedOpen}
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
         onSelectVoice={setSelectedVoice}
+        onExportVoice={(voice) => void handleExportVoice(voice)}
+        onImportVoice={() => void handleImportVoices()}
+        importing={importingVoices}
+        feedback={voiceFeedback}
       />
 
       <CloneFromAudioCard
@@ -554,6 +677,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoiceModal
         voice={selectedVoice}
+        modelAvailability={modelAvailability}
         open={selectedVoice !== null}
         isActive={selectedVoice ? isVoiceActive(selectedVoice) : false}
         onClose={() => setSelectedVoice(null)}

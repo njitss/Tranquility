@@ -40,9 +40,9 @@ import {
 } from "./read-aloud-sleep-timer.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
+  CloudSummaryResult,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  RemoteBooksResult,
   SyncConnectResult,
   SyncFolderCandidate,
   SyncFolderPickResult,
@@ -52,6 +52,8 @@ import type { UpdateStateSnapshot } from "./updates.js";
 import type {
   CreateCustomVoiceRequest,
   CustomVoice,
+  CustomVoiceExportResult,
+  CustomVoiceImportResult,
   UpdateCustomVoiceRequest,
   VoiceDesignPreviewRequest,
   VoiceDesignPreviewResponse,
@@ -203,6 +205,8 @@ export interface TranquilityBridge {
   createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
   updateCustomVoice?(request: UpdateCustomVoiceRequest): Promise<CustomVoice>;
   deleteCustomVoice?(voiceId: string): Promise<boolean>;
+  exportCustomVoice?(voiceId: string): Promise<CustomVoiceExportResult>;
+  importCustomVoices?(): Promise<CustomVoiceImportResult>;
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;
@@ -229,7 +233,7 @@ export interface TranquilityBridge {
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
   onGoogleDriveConnectPhaseChanged?(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listRemoteBooks?(): Promise<RemoteBooksResult>;
+  getCloudSummary?(): Promise<CloudSummaryResult>;
   disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
   setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow?(): Promise<SyncStateSnapshot>;

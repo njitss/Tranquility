@@ -129,6 +129,7 @@ const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
   ...overrides,
 });
 
@@ -605,6 +606,9 @@ describe("Library backup restore service", () => {
       onLibraryChanged: () => {
         throw new Error("broadcast failed");
       },
+      reconcileCustomVoices: () => {
+        throw new Error("projection failed");
+      },
       sync: sync.port,
     });
     const prepared = await service.prepareLibraryRestore();
@@ -617,6 +621,56 @@ describe("Library backup restore service", () => {
     });
     expect(storage.restoreLibraryBackup).toHaveBeenCalledTimes(1);
     expect(readdirSync(userDataDir)).toEqual([]);
+  });
+
+  it("awaits async Custom Voice reconciliation before broadcasting or completing the sync hold", async () => {
+    const userDataDir = createTempDir();
+    const archiveRoot = createTempDir();
+    const archivePath = await createArchive(archiveRoot);
+    const storage: LibraryBackupRestoreStoragePort = {
+      readLibraryBackupSource: () => ({ records: makeRecords(), blobs: [] }),
+      stageLibraryRestoreBlob: vi.fn(),
+      restoreLibraryBackup: vi.fn(),
+    };
+    const events: string[] = [];
+    let finishReconcile: (() => void) | null = null;
+    const reconcileGate = new Promise<void>((resolve) => {
+      finishReconcile = resolve;
+    });
+    const sync = fakeSync();
+    sync.hold.complete = vi.fn(async () => {
+      events.push("sync-complete");
+    });
+    const service = new LibraryBackupRestoreService({
+      storage,
+      userDataDir,
+      pickArchivePath: async () => archivePath,
+      closeReadingRoomWindows: vi.fn(),
+      onLibraryChanged: () => {
+        events.push("broadcast");
+      },
+      reconcileCustomVoices: async () => {
+        events.push("reconcile-start");
+        await reconcileGate;
+        events.push("reconcile-end");
+      },
+      sync: sync.port,
+    });
+    const prepared = await service.prepareLibraryRestore();
+    if (prepared.status !== "ready") {
+      throw new Error("Expected ready restore");
+    }
+
+    const confirmPromise = service.confirmLibraryRestore(prepared.restoreToken);
+    await vi.waitFor(() => {
+      expect(events).toContain("reconcile-start");
+    });
+    expect(events).toEqual(["reconcile-start"]);
+    expect(sync.hold.complete).not.toHaveBeenCalled();
+
+    finishReconcile?.();
+    await expect(confirmPromise).resolves.toEqual({ status: "restored" });
+    expect(events).toEqual(["reconcile-start", "reconcile-end", "broadcast", "sync-complete"]);
   });
 
   it("maps newer-format archives to a newer-format restore error without leftovers", async () => {
@@ -632,7 +686,7 @@ describe("Library backup restore service", () => {
           name: "manifest.json",
           data: JSON.stringify({
             format: "tranquility-library-backup",
-            formatVersion: 6,
+            formatVersion: 7,
             createdAt: "2026-12-20T10:00:00.000Z",
             appVersion: "9.0.0",
             records: { path: "records.json", bytes: 1, sha256: "a".repeat(64) },

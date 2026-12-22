@@ -49,16 +49,16 @@ A contiguous span of text selected by the user inside the **Reading Room**.
 _Avoid_: Selection, excerpt, snippet
 
 **Cloud Sync**:
-Keeping the **Library** and its EPUB and cover files consistent across Macs through a connected **Sync Provider**.
+Keeping the **Library**, including its **Custom Voices** and its EPUB, cover, and reference audio files, consistent across Macs through a connected **Sync Provider**.
 _Avoid_: Cloud storage, remote cloud server, iCloud storage
 
 **Sync Provider**:
 The destination connected for **Cloud Sync**: Google Drive, iCloud Drive, or Another Folder.
 _Avoid_: Cloud backend, storage provider, remote
 
-**Remote Books**:
-The read-only list of books currently stored by **Cloud Sync** on the connected **Sync Provider**.
-_Avoid_: Remote files, cloud files, encrypted names
+**Cloud Summary**:
+The compact read-only totals of active books and **Custom Voices** stored in the cloud by **Cloud Sync** on the connected **Sync Provider**, computed from merged remote snapshots.
+_Avoid_: Remote Books, remote book list, cloud file browser, encrypted names
 
 **Settings**:
 The configuration workspace for inference worker status, general preferences, Appearance (**App Theme** and **Reader Theme** customization), **Dictation**, and **Read-Aloud** parameters.

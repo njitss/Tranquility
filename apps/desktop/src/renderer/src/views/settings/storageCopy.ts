@@ -1,7 +1,7 @@
 import type {
+  CloudSummaryErrorReason,
   GoogleDriveConnectErrorReason,
   LibraryBackupPreview,
-  RemoteBooksErrorReason,
   SyncConnectErrorReason,
   SyncStateSnapshot,
 } from "@tranquility/shared";
@@ -12,13 +12,13 @@ export const STORAGE_SYNC_TOOLTIP_COPY =
 export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
 
 export const LIBRARY_BACKUP_DESCRIPTION =
-  "Save a portable copy of your Library, or restore a backup file. Restoring replaces your current Library.";
+  "Save a portable copy of your Library, including Custom Voices, or restore a backup file. Restoring replaces your current Library.";
 
 export const RESTORE_LIBRARY_BACKUP_WARNING =
   "This replaces your current Library on this Mac and cannot be undone. Open Reading Room windows will close. If sync is active, the restored Library will sync afterward.";
 
 export const BACKUP_EXPORT_PENDING_COPY =
-  "Some book files are still downloading. Finish downloading them before backing up.";
+  "Some book or voice files are still downloading. Finish downloading them before backing up.";
 export const BACKUP_EXPORT_FAILED_COPY = "Couldn’t save the Library backup. Try again.";
 export const BACKUP_SAVED_COPY = "Library backup saved.";
 export const RESTORE_NEWER_BACKUP_COPY =
@@ -37,29 +37,29 @@ export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
 export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
   "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
 
-export const REMOTE_BOOKS_LOADING_COPY = "Loading books stored in the cloud…";
-export const GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
-  "No books stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books appear here.";
-export const GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+export const CLOUD_SUMMARY_LOADING_COPY = "Loading books and voices stored in the cloud…";
+export const GOOGLE_DRIVE_CLOUD_SUMMARY_EMPTY_COPY =
+  "No books or voices stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books and Custom Voices are counted here.";
+export const GOOGLE_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
   disconnected:
-    "Google Drive isn’t connected. Connect Google Drive to view books stored in the cloud.",
-  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+    "Google Drive isn’t connected. Connect Google Drive to view books and voices stored in the cloud.",
+  cancelled: "Loading books and voices stored in the cloud was cancelled. Try again.",
   auth: "Google Drive sign-in is no longer valid. Disconnect and reconnect Google Drive, then try again.",
   permission:
     "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
   offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
   timeout: "Google Drive took too long to respond. Try again.",
   corrupt:
-    "Books stored in Google Drive couldn’t be read because the remote files may be damaged. Try again.",
-  error: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
+    "Books and voices stored in Google Drive couldn’t be read because the cloud data may be damaged. Try again.",
+  error: "Couldn’t load books and voices stored in the cloud from Google Drive. Try again.",
 };
 
-export const ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
-  "No books stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books appear here.";
-export const ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+export const ICLOUD_DRIVE_CLOUD_SUMMARY_EMPTY_COPY =
+  "No books or voices stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books and Custom Voices are counted here.";
+export const ICLOUD_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
   disconnected:
-    "iCloud Drive isn’t connected. Connect iCloud Drive to view books stored in the cloud.",
-  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+    "iCloud Drive isn’t connected. Connect iCloud Drive to view books and voices stored in the cloud.",
+  cancelled: "Loading books and voices stored in the cloud was cancelled. Try again.",
   auth: "iCloud Drive needs to be reconnected. Disconnect and reconnect iCloud Drive, then try again.",
   permission:
     "Tranquility can’t access iCloud Drive. Check Files and Folders permission in System Settings, then try again.",
@@ -67,24 +67,25 @@ export const ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason
     "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on, then try again.",
   timeout: "iCloud Drive took too long to respond. Try again.",
   corrupt:
-    "Books stored in iCloud Drive couldn’t be read because the remote files may be damaged. Try again.",
-  error: "Couldn’t load books stored in the cloud from iCloud Drive. Try again.",
+    "Books and voices stored in iCloud Drive couldn’t be read because the cloud data may be damaged. Try again.",
+  error: "Couldn’t load books and voices stored in the cloud from iCloud Drive. Try again.",
 };
 
-export const FOLDER_REMOTE_BOOKS_EMPTY_COPY =
-  "No books stored in the cloud yet. After Tranquility syncs with this folder, your Library books appear here.";
-export const FOLDER_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
-  disconnected: "This folder isn’t connected. Connect a folder to view books stored in the cloud.",
-  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
-  auth: "Reconnect this folder to view books stored in the cloud.",
+export const FOLDER_CLOUD_SUMMARY_EMPTY_COPY =
+  "No books or voices stored in the cloud yet. After Tranquility syncs with this folder, your Library books and Custom Voices are counted here.";
+export const FOLDER_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
+  disconnected:
+    "This folder isn’t connected. Connect a folder to view books and voices stored in the cloud.",
+  cancelled: "Loading books and voices stored in the cloud was cancelled. Try again.",
+  auth: "Reconnect this folder to view books and voices stored in the cloud.",
   permission:
     "Tranquility can’t access this folder. Check Files and Folders permission in System Settings, then try again.",
   offline:
     "This folder isn’t available right now. Check that the sync folder is available, then try again.",
   timeout: "Reading this folder took too long. Try again.",
   corrupt:
-    "Books stored in this folder couldn’t be read because the remote files may be damaged. Try again.",
-  error: "Couldn’t load books stored in the cloud from this folder. Try again.",
+    "Books and voices stored in this folder couldn’t be read because the cloud data may be damaged. Try again.",
+  error: "Couldn’t load books and voices stored in the cloud from this folder. Try again.",
 };
 
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {

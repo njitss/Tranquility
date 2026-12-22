@@ -30,6 +30,11 @@ import { expect, vi } from "vitest";
 import type { AppController } from "../../src/main/core/app-controller.js";
 import { BookBlobStore } from "../../src/main/core/book-blob-store.js";
 import { createBookBlobPass } from "../../src/main/core/book-blob-sync.js";
+import {
+  type CustomVoiceFallbackState,
+  reconcileSyncedCustomVoices,
+} from "../../src/main/core/custom-voice-reconciliation.js";
+import { CustomVoiceStore } from "../../src/main/core/custom-voice-store.js";
 import { createGoogleDriveSyncTransportFactory } from "../../src/main/core/google-drive-sync-controller.js";
 import {
   GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
@@ -104,6 +109,9 @@ export function createFakeSettingsStore(initial: Partial<AppSettings["storage"]>
       updates.push(parsed);
       settings = AppSettingsSchema.parse({
         ...settings,
+        ...(parsed.general ? { general: { ...settings.general, ...parsed.general } } : {}),
+        ...(parsed.stt ? { stt: { ...settings.stt, ...parsed.stt } } : {}),
+        ...(parsed.tts ? { tts: { ...settings.tts, ...parsed.tts } } : {}),
         storage: { ...settings.storage, ...(parsed.storage ?? {}) },
       });
       return structuredClone(settings);
@@ -288,11 +296,18 @@ const COVERS_PATH = [
   GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
   "covers",
 ];
+const VOICES_PATH = [
+  GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
+  GOOGLE_DRIVE_BLOBS_FOLDER_NAME,
+  "voices",
+];
 
 export interface CloudSyncHarnessOptions {
   readonly kind: CloudSyncProviderKind;
   readonly invokeLibrary: (request: LibraryRpcRequest) => Promise<unknown>;
   readonly seedFactory?: (blobStore: BookBlobStore) => LibrarySeedData;
+  readonly sharedFolderPath?: string;
+  readonly sharedDriveClient?: FakeGoogleDriveClient;
 }
 
 export class CloudSyncHarness {
@@ -302,13 +317,20 @@ export class CloudSyncHarness {
   readonly homeDir: string;
   readonly folderPath: string | null;
   readonly userDataDir: string;
+  readonly voicesDir: string;
   readonly blobStore: BookBlobStore;
   readonly driveClient: FakeGoogleDriveClient | null;
   readonly settings: FakeSettingsStore;
   readonly libraryChanged = vi.fn();
+  readonly workerRefreshes = vi.fn();
   readonly fsCalls: Array<{ method: keyof DisposableProviderFileSystem; paths: string[] }> = [];
+  fallbackRuntimeState: CustomVoiceFallbackState = {
+    workerHealth: null,
+    providers: { stt: [], tts: [] },
+  };
   onLibraryMutated = vi.fn<(event: LibraryChangeEvent) => void>();
   repo!: SqliteLibraryRepository;
+  voiceStore!: CustomVoiceStore;
   engine!: SyncEngine;
   timers!: FakeTimers;
   fsHook: FsOperationHook | null = null;
@@ -323,14 +345,19 @@ export class CloudSyncHarness {
     this.homeDir = join(this.rootDir, "home");
     this.folderPath =
       options.kind === "icloud-folder"
-        ? join(this.homeDir, "Library", "Mobile Documents", "com~apple~CloudDocs")
+        ? (options.sharedFolderPath ??
+          join(this.homeDir, "Library", "Mobile Documents", "com~apple~CloudDocs"))
         : null;
     if (this.folderPath) {
       mkdirSync(this.folderPath, { recursive: true });
     }
     this.userDataDir = join(this.rootDir, "userData");
+    this.voicesDir = join(this.userDataDir, "voices");
     this.blobStore = new BookBlobStore(this.userDataDir);
-    this.driveClient = options.kind === "google-drive" ? new FakeGoogleDriveClient() : null;
+    this.driveClient =
+      options.kind === "google-drive"
+        ? (options.sharedDriveClient ?? new FakeGoogleDriveClient())
+        : null;
     this.settings = createFakeSettingsStore();
     this.seed = (options.seedFactory ?? createDefaultSeed)(this.blobStore);
   }
@@ -346,6 +373,10 @@ export class CloudSyncHarness {
       userDataDir: this.userDataDir,
       blobStore: this.blobStore,
       seed: this.seed,
+    });
+    this.voiceStore = new CustomVoiceStore({
+      voicesDir: this.voicesDir,
+      repository: this.repo,
     });
     this.createEngineAndIpc();
   }
@@ -381,7 +412,18 @@ export class CloudSyncHarness {
       clock: () => new Date(FIXED_NOW),
       timers: timers.timers,
       onLibraryChanged: () => {
+        void reconcileSyncedCustomVoices({
+          customVoiceStore: this.voiceStore,
+          getCurrentTts: () => this.settings.get().tts,
+          getRuntimeState: () => this.fallbackRuntimeState,
+          updateSettings: (patch) => {
+            this.settings.store.update(patch);
+          },
+        }).catch(() => {
+          // Derived voice projections are best-effort during sync change broadcasts.
+        });
         this.libraryChanged();
+        this.workerRefreshes();
       },
     });
     const onLibraryMutated = vi.fn((event: LibraryChangeEvent) => {
@@ -560,6 +602,20 @@ export class CloudSyncHarness {
     return this.readRemoteBlob(COVERS_PATH, "covers", `${sha256}.${ext}`);
   }
 
+  writeRemoteVoice(sha256: string, bytes: Uint8Array): void {
+    this.writeRemoteBlob(VOICES_PATH, "voices", `${sha256}.wav`, bytes);
+  }
+
+  remoteVoiceBytes(sha256: string): Uint8Array | null {
+    return this.readRemoteBlob(VOICES_PATH, "voices", `${sha256}.wav`);
+  }
+
+  localVoiceBytes(sha256: string): Uint8Array | null {
+    return this.blobStore.hasVoice(sha256)
+      ? new Uint8Array(readFileSync(this.blobStore.getVoicePath(sha256)))
+      : null;
+  }
+
   localEpubBytes(sha256: string): Uint8Array | null {
     return this.blobStore.hasEpub(sha256)
       ? new Uint8Array(readFileSync(this.blobStore.getEpubPath(sha256)))
@@ -588,6 +644,10 @@ export class CloudSyncHarness {
       userDataDir: this.userDataDir,
       blobStore: this.blobStore,
       seed: this.seed,
+    });
+    this.voiceStore = new CustomVoiceStore({
+      voicesDir: this.voicesDir,
+      repository: this.repo,
     });
     this.createEngineAndIpc();
   }

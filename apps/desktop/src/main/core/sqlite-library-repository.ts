@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, mkdirSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Annotation,
@@ -8,6 +8,7 @@ import {
   BookCoverToneSchema,
   type BookPendingBlob,
   type Bookmark,
+  CUSTOM_VOICE_PLAYBACK_ENGINE,
   type Chapter,
   type Collection,
   type CollectionIcon,
@@ -23,6 +24,11 @@ import {
   CreateNoteInputSchema,
   type CreatePronunciationEntryInput,
   CreatePronunciationEntryInputSchema,
+  type CustomVoice,
+  CustomVoiceIdSchema,
+  type CustomVoiceProvenance,
+  CustomVoiceSchema,
+  type CustomVoiceSource,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   type DefinitionLookupResult,
@@ -105,6 +111,7 @@ import {
   normalizePronunciationPhrase,
   normalizePronunciationRespelling,
   parseStoredCollectionIcon,
+  pickOrbPaletteAndSeed,
   pronunciationEntryId,
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
@@ -112,6 +119,7 @@ import Database from "better-sqlite3";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { type ParsedEpubDirectory, parseEpubDirectory, parseEpubFile } from "./epub-parser.js";
 import type {
+  LibraryBackupRestoreOptions,
   LibraryBackupRestoreStoragePort,
   LibraryBackupSource,
   LibraryBackupSourceBlob,
@@ -307,6 +315,137 @@ interface SpokenPlaceRow {
   device_id: string;
 }
 
+interface CustomVoiceRow {
+  id: string;
+  name: string;
+  language: string;
+  source: string;
+  description: string | null;
+  ref_text: string | null;
+  orb_palette: string;
+  orb_seed: number;
+  duration_sec: number;
+  created_with_provider_id: string | null;
+  created_with_model_id: string | null;
+  playback_engine: string;
+  audio_sha256: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
+export interface StoredCustomVoice {
+  readonly voice: CustomVoice;
+  readonly audioSha256: string;
+  readonly deletedAt: string | null;
+  readonly deviceId: string;
+}
+
+export interface CreateCustomVoiceRecordInput {
+  readonly name: string;
+  readonly language: string;
+  readonly source: CustomVoiceSource;
+  readonly description?: string;
+  readonly refText?: string;
+  readonly orbPalette?: CustomVoice["orbPalette"];
+  readonly createdWith: CustomVoiceProvenance | null;
+  readonly durationSec: number;
+  readonly wavBytes: Uint8Array;
+}
+
+export interface UpdateCustomVoiceRecordInput {
+  readonly name?: string;
+  readonly language?: string;
+  readonly description?: string | null;
+  readonly refText?: string | null;
+  readonly orbPalette?: CustomVoice["orbPalette"];
+  readonly orbSeed?: number;
+}
+
+export type ImportCustomVoiceRecordResult =
+  | {
+      readonly status: "imported" | "imported-copy";
+      readonly stored: StoredCustomVoice;
+    }
+  | { readonly status: "skipped-identical"; readonly stored: StoredCustomVoice };
+
+function customVoiceContentMatches(left: CustomVoice, right: CustomVoice): boolean {
+  const leftCreatedWith = left.createdWith;
+  const rightCreatedWith = right.createdWith;
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.language === right.language &&
+    left.source === right.source &&
+    (left.description ?? null) === (right.description ?? null) &&
+    (left.refText ?? null) === (right.refText ?? null) &&
+    left.orbPalette === right.orbPalette &&
+    left.orbSeed === right.orbSeed &&
+    left.durationSec === right.durationSec &&
+    left.createdAt === right.createdAt &&
+    left.updatedAt === right.updatedAt &&
+    left.playbackEngine === right.playbackEngine &&
+    ((leftCreatedWith === null && rightCreatedWith === null) ||
+      (leftCreatedWith !== null &&
+        rightCreatedWith !== null &&
+        leftCreatedWith.providerId === rightCreatedWith.providerId &&
+        leftCreatedWith.modelId === rightCreatedWith.modelId))
+  );
+}
+
+function toSyncCustomVoiceRecord(row: CustomVoiceRow): SyncRecords["voices"][number] {
+  const stored = parseCustomVoiceRow(row);
+  return {
+    id: stored.voice.id,
+    name: stored.voice.name,
+    language: stored.voice.language,
+    source: stored.voice.source,
+    ...(stored.voice.description !== undefined ? { description: stored.voice.description } : {}),
+    ...(stored.voice.refText !== undefined ? { refText: stored.voice.refText } : {}),
+    orbPalette: stored.voice.orbPalette,
+    orbSeed: stored.voice.orbSeed,
+    durationSec: stored.voice.durationSec,
+    createdAt: stored.voice.createdAt,
+    createdWith: stored.voice.createdWith,
+    playbackEngine: stored.voice.playbackEngine,
+    audioSha256: stored.audioSha256,
+    updatedAt: stored.voice.updatedAt,
+    deletedAt: stored.deletedAt,
+    deviceId: stored.deviceId,
+  };
+}
+
+function parseCustomVoiceRow(row: CustomVoiceRow): StoredCustomVoice {
+  const voice = CustomVoiceSchema.parse({
+    id: row.id,
+    name: row.name,
+    language: row.language,
+    source: row.source,
+    ...(row.description !== null ? { description: row.description } : {}),
+    ...(row.ref_text !== null ? { refText: row.ref_text } : {}),
+    orbPalette: row.orb_palette,
+    orbSeed: row.orb_seed,
+    durationSec: row.duration_sec,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    createdWith:
+      row.created_with_provider_id !== null && row.created_with_model_id !== null
+        ? {
+            providerId: row.created_with_provider_id,
+            modelId: row.created_with_model_id,
+          }
+        : null,
+    playbackEngine: row.playback_engine,
+  });
+  return {
+    voice,
+    audioSha256: row.audio_sha256,
+    deletedAt: row.deleted_at,
+    deviceId: row.device_id,
+  };
+}
+
 function selectWinningRecords<T extends SyncRecordMergeMetadata>(
   incoming: readonly T[],
   local: readonly T[],
@@ -336,12 +475,15 @@ function assertPronunciationEntryScopeCaps(
 
 interface ActiveBlobKey {
   readonly key: string;
-  readonly kind: "epub" | "cover";
+  readonly kind: "epub" | "cover" | "voice";
   readonly sha256: string;
   readonly ext?: string;
 }
 
-function collectActiveBlobKeys(books: readonly SyncRecords["books"][number][]): ActiveBlobKey[] {
+function collectActiveBlobKeys(
+  books: readonly SyncRecords["books"][number][],
+  voices: readonly SyncRecords["voices"][number][] = [],
+): ActiveBlobKey[] {
   const byKey = new Map<string, ActiveBlobKey>();
   for (const book of books) {
     if (book.deletedAt !== null) {
@@ -363,6 +505,15 @@ function collectActiveBlobKeys(books: readonly SyncRecords["books"][number][]): 
       }
     }
   }
+  for (const voice of voices) {
+    if (voice.deletedAt !== null) {
+      continue;
+    }
+    const voiceKey = `voice:${voice.audioSha256}`;
+    if (!byKey.has(voiceKey)) {
+      byKey.set(voiceKey, { key: voiceKey, kind: "voice", sha256: voice.audioSha256 });
+    }
+  }
   return [...byKey.values()];
 }
 
@@ -379,6 +530,7 @@ function findMaxRestoreTimestampMs(records: LibraryBackupRecords, floorMs: numbe
     records.narrationSettings,
     records.pronunciationEntries,
     records.spokenPlaces,
+    records.voices,
   ];
   for (const group of recordGroups) {
     for (const record of group) {
@@ -442,6 +594,7 @@ function buildRestoredSyncRecords(
   local: SyncRecords,
   nextTimestamp: () => string,
   deviceId: string,
+  restoreVoices: boolean,
 ): SyncRecords {
   return {
     books: buildRestoredEntityRecords(archive.books, local.books, nextTimestamp, deviceId),
@@ -494,6 +647,11 @@ function buildRestoredSyncRecords(
       nextTimestamp,
       deviceId,
     ),
+    // Backups before format 6 predate voice records; keep local Custom
+    // Voices untouched when restoring one of those older archives.
+    voices: restoreVoices
+      ? buildRestoredEntityRecords(archive.voices, local.voices, nextTimestamp, deviceId)
+      : local.voices,
   };
 }
 
@@ -672,6 +830,9 @@ export class SqliteLibraryRepository
         ORDER BY id ASC
       `)
       .all() as SpokenPlaceRow[];
+    const customVoiceRows = this.db
+      .prepare("SELECT * FROM custom_voices ORDER BY id ASC")
+      .all() as CustomVoiceRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -789,6 +950,7 @@ export class SqliteLibraryRepository
         deletedAt: row.deleted_at,
         deviceId: row.device_id,
       })),
+      voices: customVoiceRows.map((row) => toSyncCustomVoiceRecord(row)),
     });
   }
 
@@ -816,9 +978,23 @@ export class SqliteLibraryRepository
           });
         }
       }
+      for (const voice of records.voices) {
+        if (voice.deletedAt !== null) {
+          continue;
+        }
+        const voicePath = this.blobStore.getVoicePath(voice.audioSha256);
+        if (!blobsByPath.has(voicePath)) {
+          blobsByPath.set(voicePath, {
+            kind: "voice",
+            sha256: voice.audioSha256,
+            path: voicePath,
+          });
+        }
+      }
+      const kindOrder = { epub: 0, cover: 1, voice: 2 } as const;
       const blobs = [...blobsByPath.values()].sort((a, b) => {
         if (a.kind !== b.kind) {
-          return a.kind === "epub" ? -1 : 1;
+          return kindOrder[a.kind] - kindOrder[b.kind];
         }
         return a.sha256.localeCompare(b.sha256) || (a.ext ?? "").localeCompare(b.ext ?? "");
       });
@@ -832,16 +1008,22 @@ export class SqliteLibraryRepository
       this.blobStore.putEpubFromFile(blob.path, blob.sha256);
       return;
     }
+    if (blob.kind === "voice") {
+      this.blobStore.putVoiceFromFile(blob.path, blob.sha256);
+      return;
+    }
     if (!blob.ext) {
       throw new Error("Cover restore blob is missing its extension.");
     }
     this.blobStore.putCoverFromFile(blob.path, blob.ext, blob.sha256);
   }
 
-  restoreLibraryBackup(input: LibraryBackupRecords): void {
+  restoreLibraryBackup(input: LibraryBackupRecords, options: LibraryBackupRestoreOptions): void {
     const isLegacyPalette = !("highlightPalette" in input) || input.highlightPalette === undefined;
+    const restoreVoices = options.formatVersion >= 6;
     const parsed = LibraryBackupRecordsSchema.parse({
       ...input,
+      voices: input.voices ?? [],
       highlightPalette: isLegacyPalette
         ? createLegacyHighlightPaletteArchiveRecords()
         : input.highlightPalette,
@@ -852,7 +1034,7 @@ export class SqliteLibraryRepository
     });
     const localRecords = this.exportSyncRecords();
     const previousTimestampMs = this.lastTimestampMs;
-    const oldActiveBlobs = collectActiveBlobKeys(localRecords.books);
+    const oldActiveBlobs = collectActiveBlobKeys(localRecords.books, localRecords.voices);
     this.lastTimestampMs = Math.max(
       this.lastTimestampMs,
       findMaxRestoreTimestampMs(parsed, this.lastTimestampMs),
@@ -864,6 +1046,7 @@ export class SqliteLibraryRepository
         localRecords,
         () => this.nowIso(),
         this.deviceId,
+        restoreVoices,
       );
       this.writeSyncMerge(restoredRecords);
     } catch (error) {
@@ -872,8 +1055,11 @@ export class SqliteLibraryRepository
     }
 
     try {
+      const restoredRecords = this.exportSyncRecords();
       const restoredActiveBlobKeys = new Set(
-        collectActiveBlobKeys(this.exportSyncRecords().books).map((blob) => blob.key),
+        collectActiveBlobKeys(restoredRecords.books, restoredRecords.voices).map(
+          (blob) => blob.key,
+        ),
       );
       for (const blob of oldActiveBlobs) {
         if (restoredActiveBlobKeys.has(blob.key)) {
@@ -922,6 +1108,7 @@ export class SqliteLibraryRepository
       spokenPlaces: parsedRecords.spokenPlaces.filter(
         (place) => !localSeedBookIds.has(place.bookId),
       ),
+      voices: parsedRecords.voices,
     };
     const records = mergeSyncRecords([filteredRecords]);
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
@@ -1073,6 +1260,30 @@ export class SqliteLibraryRepository
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertCustomVoice = this.db.prepare(`
+      INSERT INTO custom_voices (
+        id, name, language, source, description, ref_text, orb_palette, orb_seed,
+        duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
+        audio_sha256, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        language = excluded.language,
+        source = excluded.source,
+        description = excluded.description,
+        ref_text = excluded.ref_text,
+        orb_palette = excluded.orb_palette,
+        orb_seed = excluded.orb_seed,
+        duration_sec = excluded.duration_sec,
+        created_with_provider_id = excluded.created_with_provider_id,
+        created_with_model_id = excluded.created_with_model_id,
+        playback_engine = excluded.playback_engine,
+        audio_sha256 = excluded.audio_sha256,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -1104,6 +1315,7 @@ export class SqliteLibraryRepository
         records.spokenPlaces,
         localRecords.spokenPlaces,
       );
+      const winningVoices = selectWinningRecords(records.voices, localRecords.voices);
       const effectivePronunciationEntries = new Map(
         localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
       );
@@ -1247,6 +1459,27 @@ export class SqliteLibraryRepository
           place.deviceId,
         );
       }
+      for (const voice of winningVoices) {
+        upsertCustomVoice.run(
+          voice.id,
+          voice.name,
+          voice.language,
+          voice.source,
+          voice.description ?? null,
+          voice.refText ?? null,
+          voice.orbPalette,
+          voice.orbSeed,
+          voice.durationSec,
+          voice.createdWith?.providerId ?? null,
+          voice.createdWith?.modelId ?? null,
+          voice.playbackEngine,
+          voice.audioSha256,
+          voice.createdAt,
+          voice.updatedAt,
+          voice.deletedAt,
+          voice.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
@@ -1257,7 +1490,8 @@ export class SqliteLibraryRepository
           winningHighlightPalette.length +
           winningPronunciationEntries.length +
           winningNarrationSettings.length +
-          winningSpokenPlaces.length >
+          winningSpokenPlaces.length +
+          winningVoices.length >
         0
       );
     });
@@ -1286,6 +1520,7 @@ export class SqliteLibraryRepository
       records.pronunciationEntries,
       records.narrationSettings,
       records.spokenPlaces,
+      records.voices,
     ];
     for (const group of recordGroups) {
       for (const record of group) {
@@ -1296,6 +1531,276 @@ export class SqliteLibraryRepository
       }
     }
     return maxUpdatedAtMs;
+  }
+
+  listActiveStoredCustomVoices(): StoredCustomVoice[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM custom_voices WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC",
+      )
+      .all() as CustomVoiceRow[];
+    return rows.map((row) => parseCustomVoiceRow(row));
+  }
+
+  listCustomVoices(): CustomVoice[] {
+    return this.listActiveStoredCustomVoices().map((stored) => stored.voice);
+  }
+
+  getStoredCustomVoice(voiceId: string): StoredCustomVoice | null {
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    const row = this.db.prepare("SELECT * FROM custom_voices WHERE id = ?").get(id) as
+      | CustomVoiceRow
+      | undefined;
+    return row ? parseCustomVoiceRow(row) : null;
+  }
+
+  createCustomVoiceRecord(
+    input: CreateCustomVoiceRecordInput,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): StoredCustomVoice {
+    const id = randomUUID();
+    const now = this.nowIso();
+    const defaults = pickOrbPaletteAndSeed(id);
+    const voice = CustomVoiceSchema.parse({
+      id,
+      name: input.name,
+      language: input.language,
+      source: input.source,
+      description: input.description,
+      refText: input.refText,
+      orbPalette: input.orbPalette ?? defaults.orbPalette,
+      orbSeed: defaults.orbSeed,
+      durationSec: input.durationSec,
+      createdAt: now,
+      updatedAt: now,
+      createdWith: input.createdWith,
+      playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
+    });
+    return this.insertCustomVoiceRecord(voice, input.wavBytes, onInserted);
+  }
+
+  insertCustomVoiceRecord(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): StoredCustomVoice {
+    const voice = CustomVoiceSchema.parse(voiceInput);
+    const blob = this.blobStore.putVoiceBytes(audioBytes);
+    const stored: StoredCustomVoice = {
+      voice,
+      audioSha256: blob.sha256,
+      deletedAt: null,
+      deviceId: this.deviceId,
+    };
+    try {
+      const insert = this.db.transaction(() => {
+        this.db
+          .prepare(`
+            INSERT INTO custom_voices (
+              id, name, language, source, description, ref_text, orb_palette, orb_seed,
+              duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
+              audio_sha256, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(
+            voice.id,
+            voice.name,
+            voice.language,
+            voice.source,
+            voice.description ?? null,
+            voice.refText ?? null,
+            voice.orbPalette,
+            voice.orbSeed,
+            voice.durationSec,
+            voice.createdWith?.providerId ?? null,
+            voice.createdWith?.modelId ?? null,
+            voice.playbackEngine,
+            blob.sha256,
+            voice.createdAt,
+            voice.updatedAt,
+            this.deviceId,
+          );
+        onInserted?.(stored);
+      });
+      insert();
+    } catch (error) {
+      this.deleteUnreferencedCustomVoiceAudio(blob.sha256);
+      throw error;
+    }
+    this.noteSyncTimestamp(voice.updatedAt);
+    return stored;
+  }
+
+  importCustomVoiceRecord(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): ImportCustomVoiceRecordResult {
+    const candidate = CustomVoiceSchema.parse(voiceInput);
+    const existing = this.getStoredCustomVoice(candidate.id);
+    const audioSha256 = createHash("sha256").update(audioBytes).digest("hex");
+    if (existing) {
+      if (
+        existing.deletedAt === null &&
+        existing.audioSha256 === audioSha256 &&
+        customVoiceContentMatches(existing.voice, candidate)
+      ) {
+        return { status: "skipped-identical", stored: existing };
+      }
+      const now = this.nowIso();
+      const copy = CustomVoiceSchema.parse({
+        ...candidate,
+        id: randomUUID(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      return {
+        status: "imported-copy",
+        stored: this.insertCustomVoiceRecord(copy, audioBytes, onInserted),
+      };
+    }
+    return {
+      status: "imported",
+      stored: this.insertCustomVoiceRecord(candidate, audioBytes, onInserted),
+    };
+  }
+
+  updateCustomVoiceRecord(
+    voiceId: string,
+    patch: UpdateCustomVoiceRecordInput,
+    onUpdated?: (stored: StoredCustomVoice) => void,
+  ): StoredCustomVoice | null {
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    const existing = this.getStoredCustomVoice(id);
+    if (!existing || existing.deletedAt !== null) {
+      return null;
+    }
+    const updatedAt = this.nowIso();
+    const updated = CustomVoiceSchema.parse({
+      ...existing.voice,
+      name: patch.name ?? existing.voice.name,
+      language: patch.language ?? existing.voice.language,
+      description:
+        patch.description === undefined
+          ? existing.voice.description
+          : (patch.description ?? undefined),
+      refText: patch.refText === undefined ? existing.voice.refText : (patch.refText ?? undefined),
+      orbPalette: patch.orbPalette ?? existing.voice.orbPalette,
+      orbSeed: patch.orbSeed ?? existing.voice.orbSeed,
+      updatedAt,
+    });
+    const stored: StoredCustomVoice = {
+      voice: updated,
+      audioSha256: existing.audioSha256,
+      deletedAt: null,
+      deviceId: this.deviceId,
+    };
+    const update = this.db.transaction(() => {
+      this.db
+        .prepare(`
+          UPDATE custom_voices
+          SET name = ?, language = ?, description = ?, ref_text = ?, orb_palette = ?,
+              orb_seed = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(
+          updated.name,
+          updated.language,
+          updated.description ?? null,
+          updated.refText ?? null,
+          updated.orbPalette,
+          updated.orbSeed,
+          updated.updatedAt,
+          this.deviceId,
+          id,
+        );
+      onUpdated?.(stored);
+    });
+    update();
+    return stored;
+  }
+
+  deleteCustomVoiceRecord(
+    voiceId: string,
+    onBeforeCommit?: (stored: StoredCustomVoice) => void,
+  ): boolean {
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    const row = this.db
+      .prepare("SELECT * FROM custom_voices WHERE id = ? AND deleted_at IS NULL")
+      .get(id) as CustomVoiceRow | undefined;
+    if (!row) {
+      return false;
+    }
+    const existing = parseCustomVoiceRow(row);
+    const now = this.nowIso();
+    const stored: StoredCustomVoice = {
+      voice: CustomVoiceSchema.parse({ ...existing.voice, updatedAt: now }),
+      audioSha256: existing.audioSha256,
+      deletedAt: now,
+      deviceId: this.deviceId,
+    };
+    const remove = this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE custom_voices SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, id);
+      onBeforeCommit?.(stored);
+    });
+    remove();
+    try {
+      this.deleteUnreferencedCustomVoiceAudio(row.audio_sha256);
+    } catch {
+      // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
+    }
+    return true;
+  }
+
+  listStoredCustomVoices(): StoredCustomVoice[] {
+    const rows = this.db
+      .prepare("SELECT * FROM custom_voices ORDER BY created_at ASC, id ASC")
+      .all() as CustomVoiceRow[];
+    return rows.map((row) => parseCustomVoiceRow(row));
+  }
+
+  deleteUnreferencedCustomVoiceAudio(audioSha256: string): boolean {
+    return this.blobStore.deleteIfUnreferenced(
+      "voice",
+      audioSha256,
+      this.isCustomVoiceAudioReferenced(audioSha256),
+    );
+  }
+
+  readCustomVoiceAudio(voiceId: string): Uint8Array {
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    const row = this.db
+      .prepare("SELECT audio_sha256 FROM custom_voices WHERE id = ? AND deleted_at IS NULL")
+      .get(id) as { audio_sha256: string } | undefined;
+    if (!row) {
+      throw new Error(`Custom Voice '${id}' was not found.`);
+    }
+    const audioPath = this.blobStore.getVoicePath(row.audio_sha256);
+    if (!existsSync(audioPath)) {
+      throw new Error(`Custom Voice '${id}' was not found.`);
+    }
+    const buffer = readFileSync(audioPath);
+    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  }
+
+  private isCustomVoiceAudioReferenced(audioSha256: string): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT 1 AS found FROM custom_voices WHERE audio_sha256 = ? AND deleted_at IS NULL LIMIT 1",
+      )
+      .get(audioSha256) as { found: number } | undefined;
+    return row !== undefined;
+  }
+
+  private noteSyncTimestamp(isoTimestamp: string): void {
+    const parsed = Date.parse(isoTimestamp);
+    if (Number.isFinite(parsed)) {
+      this.lastTimestampMs = Math.max(this.lastTimestampMs, parsed);
+    }
   }
 
   private nowIso(): string {
@@ -2208,12 +2713,13 @@ export class SqliteLibraryRepository
   }
 
   private deleteBookBlobIfUnreferenced(
-    kind: "epub" | "cover",
+    kind: "epub" | "cover" | "voice",
     sha256: string,
     isReferencedByActiveBooks: boolean,
     ext?: string,
   ): void {
-    const isRetained = this.isRetainedByPendingBookRemoval(kind, sha256, ext);
+    const isRetained =
+      kind === "voice" ? false : this.isRetainedByPendingBookRemoval(kind, sha256, ext);
     this.blobStore.deleteIfUnreferenced(kind, sha256, isReferencedByActiveBooks || isRetained, ext);
   }
 

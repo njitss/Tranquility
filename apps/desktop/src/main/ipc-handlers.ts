@@ -1,7 +1,10 @@
 import {
   CancelModelDownloadRequestSchema,
+  type CloudSummaryResult,
   CreateCustomVoiceRequestSchema,
+  type CustomVoiceExportResult,
   CustomVoiceIdSchema,
+  type CustomVoiceImportResult,
   DICTATION_AVAILABLE,
   DeleteModelCacheRequestSchema,
   type GoogleDriveConnectPhase,
@@ -22,7 +25,6 @@ import {
   ReadAloudChapterBoundaryRequestSchema,
   type ReadAloudStopRequest,
   ReadAloudStopRequestSchema,
-  type RemoteBooksResult,
   STOPPED_MCP_SERVER_STATUS,
   SetReadAloudSleepTimerRequestSchema,
   type SyncConnectResult,
@@ -37,6 +39,7 @@ import {
   UpdateCustomVoiceRequestSchema,
   type UpdateStateSnapshot,
   VoiceDesignPreviewRequestSchema,
+  customVoiceImportApplied,
 } from "@tranquility/shared";
 import { BrowserWindow, type WebContents, ipcMain } from "electron";
 import { z } from "zod";
@@ -71,7 +74,7 @@ export interface StorageSyncIpcPort {
   connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect(): Promise<void>;
   onGoogleDriveConnectPhaseChanged(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listRemoteBooks(): Promise<RemoteBooksResult>;
+  getCloudSummary(): Promise<CloudSummaryResult>;
   disconnectSyncFolder(): Promise<SyncStateSnapshot>;
   setSyncPaused(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow(): Promise<SyncStateSnapshot>;
@@ -84,6 +87,11 @@ export interface LibraryBackupIpcPort {
   cancelLibraryRestore(restoreToken: string): Promise<void>;
 }
 
+export interface VoiceTransferIpcPort {
+  exportCustomVoice(voiceId: string): Promise<CustomVoiceExportResult>;
+  importCustomVoices(): Promise<CustomVoiceImportResult>;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
@@ -92,11 +100,52 @@ export interface IpcHandlerOptions {
   updateService?: UpdateServiceIpcPort;
   sync?: StorageSyncIpcPort;
   libraryBackup?: LibraryBackupIpcPort;
+  voiceTransfer?: VoiceTransferIpcPort;
   onLibraryMutated?: (event: LibraryChangeEvent) => void;
 }
 
+export type IpcHandlerController = Pick<
+  AppController,
+  | "getSettings"
+  | "updateSettings"
+  | "getState"
+  | "refreshWorker"
+  | "listProviders"
+  | "loadModel"
+  | "unloadModel"
+  | "cancelModelDownload"
+  | "deleteModelCache"
+  | "speak"
+  | "controlSpeech"
+  | "setReadAloudSleepTimer"
+  | "reportReadAloudActiveChapter"
+  | "reportReadAloudChapterBoundary"
+  | "setAudioHostConnected"
+  | "subscribeToTtsAudioStream"
+  | "sendTtsAck"
+  | "getTtsPlaybackConfig"
+  | "reportTtsPlaybackProgress"
+  | "invalidatePronunciationLexiconCache"
+  | "refreshTtsPlaybackConfig"
+  | "listCustomVoices"
+  | "createCustomVoice"
+  | "updateCustomVoice"
+  | "deleteCustomVoice"
+  | "getCustomVoiceAudio"
+  | "previewVoiceDesign"
+  | "requestMicrophonePermission"
+  | "requestAccessibilityPermission"
+  | "requestInputMonitoringPermission"
+  | "requestSpeechRecognitionPermission"
+  | "refreshPermissions"
+  | "downloadDictationLanguage"
+  | "onSettingsChanged"
+  | "onTtsPlaybackConfigChanged"
+  | "onStateChanged"
+>;
+
 export function registerIpcHandlers(
-  controller: AppController,
+  controller: IpcHandlerController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
   libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
   onOpenBookWindow?: (bookId: string) => Promise<void>,
@@ -299,22 +348,58 @@ export function registerIpcHandlers(
     return request === undefined ? options.onOpenSettings() : options.onOpenSettings(request);
   });
 
+  const notifyVoiceMutation = (): void => {
+    const changeEvent: LibraryChangeEvent = { kind: "library" };
+    broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
+    options.onLibraryMutated?.(changeEvent);
+  };
   ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());
   ipcMain.handle(IPC_CHANNELS.VOICES_CREATE, (_event, rawRequest: unknown) => {
     const req = CreateCustomVoiceRequestSchema.parse(rawRequest);
-    return controller.createCustomVoice(req);
+    return controller.createCustomVoice(req).then((created) => {
+      notifyVoiceMutation();
+      return created;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_UPDATE, (_event, rawRequest: unknown) => {
     const req = UpdateCustomVoiceRequestSchema.parse(rawRequest);
-    return controller.updateCustomVoice(req);
+    return controller.updateCustomVoice(req).then((updated) => {
+      notifyVoiceMutation();
+      return updated;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_DELETE, (_event, rawId: unknown) => {
     const id = CustomVoiceIdSchema.parse(rawId);
-    return controller.deleteCustomVoice(id);
+    return controller.deleteCustomVoice(id).then((deleted) => {
+      if (deleted) {
+        notifyVoiceMutation();
+      }
+      return deleted;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_GET_AUDIO, (_event, rawId: unknown) => {
     const id = CustomVoiceIdSchema.parse(rawId);
     return controller.getCustomVoiceAudio(id);
+  });
+  const unavailableVoiceTransfer = (): Promise<never> =>
+    Promise.reject(new Error("Voice transfer service is unavailable."));
+  ipcMain.handle(IPC_CHANNELS.VOICES_EXPORT, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    if (!options.voiceTransfer) {
+      return unavailableVoiceTransfer();
+    }
+    return options.voiceTransfer.exportCustomVoice(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_IMPORT, () => {
+    if (!options.voiceTransfer) {
+      return unavailableVoiceTransfer();
+    }
+    return options.voiceTransfer.importCustomVoices().then((result) => {
+      if (customVoiceImportApplied(result)) {
+        notifyVoiceMutation();
+      }
+      return result;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, (_event, rawRequest: unknown) => {
     const req = VoiceDesignPreviewRequestSchema.parse(rawRequest);
@@ -427,11 +512,11 @@ export function registerIpcHandlers(
     }
     return options.sync.cancelGoogleDriveConnect();
   });
-  ipcMain.handle(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS, () => {
+  ipcMain.handle(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY, () => {
     if (!options.sync) {
       return unavailableSync();
     }
-    return options.sync.listRemoteBooks();
+    return options.sync.getCloudSummary();
   });
   ipcMain.handle(IPC_CHANNELS.SYNC_DISCONNECT, () => {
     if (!options.sync) {

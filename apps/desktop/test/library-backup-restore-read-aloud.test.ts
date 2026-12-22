@@ -287,6 +287,7 @@ describe("library backup restore read aloud", () => {
           },
         ],
       }),
+      { formatVersion: 6 },
     );
 
     const records = repo.exportSyncRecords();
@@ -397,7 +398,7 @@ describe("library backup restore read aloud", () => {
       notes: [],
       bookmarks: [],
     };
-    repo.restoreLibraryBackup(v1Archive as unknown as LibraryBackupRecords);
+    repo.restoreLibraryBackup(v1Archive as unknown as LibraryBackupRecords, { formatVersion: 1 });
 
     const afterV1 = repo.exportSyncRecords();
     for (const row of [
@@ -475,6 +476,7 @@ describe("library backup restore read aloud", () => {
           }),
         ],
       }),
+      { formatVersion: 6 },
     );
 
     const restored = repo.exportSyncRecords().collections;
@@ -552,7 +554,9 @@ describe("library backup restore read aloud", () => {
       pronunciationEntries: [],
       spokenPlaces: [],
     };
-    repo.restoreLibraryBackup(legacyArchive as unknown as LibraryBackupRecords);
+    repo.restoreLibraryBackup(legacyArchive as unknown as LibraryBackupRecords, {
+      formatVersion: 2,
+    });
     const afterLegacy = repo.exportSyncRecords().collections;
     const legacyRow = afterLegacy.find((row) => row.id === "col-v2-legacy");
     expect(legacyRow).toMatchObject({
@@ -608,6 +612,7 @@ describe("library backup restore read aloud", () => {
           }),
         ],
       }),
+      { formatVersion: 6 },
     );
 
     const raw = repo.exportSyncRecords().collections;

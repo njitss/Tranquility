@@ -81,6 +81,7 @@ const emptyRecords = (): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 function createFakeStorage(books: SyncBookRecord[]) {

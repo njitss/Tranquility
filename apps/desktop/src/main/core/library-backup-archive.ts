@@ -28,12 +28,17 @@ import {
   LibraryBackupRecordsV2Schema,
   LibraryBackupRecordsV3Schema,
   LibraryBackupRecordsV4Schema,
+  LibraryBackupRecordsV5Schema,
   type SyncRecords,
   createLegacyHighlightPaletteArchiveRecords,
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 import { ZipFile as YazlZipFile } from "yazl";
-import type { LibraryBackupStoragePort } from "./library-backup-storage-port.js";
+import { MAX_CUSTOM_VOICE_WAV_BYTES, validateCustomVoiceWav } from "./custom-voice-store.js";
+import type {
+  LibraryBackupBlobKind,
+  LibraryBackupStoragePort,
+} from "./library-backup-storage-port.js";
 
 export interface LibraryBackupArchiveLimits {
   readonly maxEntries: number;
@@ -81,7 +86,8 @@ export type LibraryBackupInvalidReason =
   | "limit-exceeded"
   | "compression-ratio"
   | "missing-blob"
-  | "extra-blob";
+  | "extra-blob"
+  | "invalid-voice-audio";
 
 export type LibraryBackupValidationFailure =
   | {
@@ -108,7 +114,7 @@ export type LibraryBackupValidationResult =
   | LibraryBackupValidationFailure;
 
 export interface StagedLibraryBackupBlob {
-  readonly kind: "epub" | "cover";
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256: string;
   readonly ext?: string;
   readonly bytes: number;
@@ -163,13 +169,14 @@ const COVER_EXTENSION_SET = new Set<string>(BOOK_COVER_EXTENSIONS);
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const EPUB_BLOB_PATH_RE = /^blobs\/epubs\/([a-f0-9]{64})\.epub$/;
 const COVER_BLOB_PATH_RE = /^blobs\/covers\/([a-f0-9]{64})\.([a-z0-9]+)$/;
+const VOICE_BLOB_PATH_RE = /^blobs\/voices\/([a-f0-9]{64})\.wav$/;
 const NEWER_FORMAT_MESSAGE =
   "This backup was created by a newer version of Tranquility. Update Tranquility to restore it.";
 const STAGING_UNAVAILABLE_MESSAGE = "The backup couldn't be staged on this Mac.";
 const UNAVAILABLE_ARCHIVE_MESSAGE = "The backup file couldn't be opened.";
 const GENERIC_CORRUPT_MESSAGE = "This backup is damaged or incomplete.";
 const PENDING_BLOBS_MESSAGE =
-  "Some book files are still downloading. Finish downloading them before backing up.";
+  "Some book or voice files are still downloading. Finish downloading them before backing up.";
 const EXPORT_FAILED_MESSAGE = "Couldn't save the Library backup. Try again.";
 
 class BackupValidationFailure extends Error {
@@ -211,7 +218,7 @@ interface ArchiveEntryFact {
 }
 
 interface BlobEntryFact extends ArchiveEntryFact {
-  readonly kind: "epub" | "cover";
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256FromPath: string;
   readonly ext?: string;
 }
@@ -221,7 +228,7 @@ type EntryClassification =
   | { readonly type: "records" }
   | {
       readonly type: "blob";
-      readonly kind: "epub" | "cover";
+      readonly kind: LibraryBackupBlobKind;
       readonly sha256: string;
       readonly ext?: string;
     };
@@ -250,12 +257,15 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function blobArchivePath(kind: "epub" | "cover", sha256: string, ext?: string): string {
+function blobArchivePath(kind: LibraryBackupBlobKind, sha256: string, ext?: string): string {
   if (!SHA256_RE.test(sha256)) {
     throw new Error("Invalid backup blob digest.");
   }
   if (kind === "epub") {
     return `blobs/epubs/${sha256}.epub`;
+  }
+  if (kind === "voice") {
+    return `blobs/voices/${sha256}.wav`;
   }
   if (!ext || !COVER_EXTENSION_SET.has(ext)) {
     throw new Error("Unsupported backup cover extension.");
@@ -278,6 +288,10 @@ function classifyEntryName(fileName: string): EntryClassification | null {
   if (coverMatch?.[1] && coverMatch[2] && COVER_EXTENSION_SET.has(coverMatch[2])) {
     return { type: "blob", kind: "cover", sha256: coverMatch[1], ext: coverMatch[2] };
   }
+  const voiceMatch = VOICE_BLOB_PATH_RE.exec(fileName);
+  if (voiceMatch?.[1]) {
+    return { type: "blob", kind: "voice", sha256: voiceMatch[1] };
+  }
   return null;
 }
 
@@ -297,6 +311,7 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     narrationSettings: input.narrationSettings,
     pronunciationEntries: input.pronunciationEntries,
     spokenPlaces: input.spokenPlaces,
+    voices: input.voices,
   });
   return {
     books: sortRecordsById(parsed.books),
@@ -309,13 +324,14 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     narrationSettings: sortRecordsById(parsed.narrationSettings),
     pronunciationEntries: sortRecordsById(parsed.pronunciationEntries),
     spokenPlaces: sortRecordsById(parsed.spokenPlaces),
+    voices: sortRecordsById(parsed.voices),
   };
 }
 
 function buildRequiredBlobs(
   records: LibraryBackupRecords,
-): Map<string, { kind: "epub" | "cover"; sha256: string; ext?: string }> {
-  const required = new Map<string, { kind: "epub" | "cover"; sha256: string; ext?: string }>();
+): Map<string, { kind: LibraryBackupBlobKind; sha256: string; ext?: string }> {
+  const required = new Map<string, { kind: LibraryBackupBlobKind; sha256: string; ext?: string }>();
   for (const book of records.books) {
     if (book.deletedAt !== null) {
       continue;
@@ -331,21 +347,32 @@ function buildRequiredBlobs(
       });
     }
   }
+  for (const voice of records.voices) {
+    if (voice.deletedAt !== null) {
+      continue;
+    }
+    const voicePath = blobArchivePath("voice", voice.audioSha256);
+    if (!required.has(voicePath)) {
+      required.set(voicePath, { kind: "voice", sha256: voice.audioSha256 });
+    }
+  }
   return required;
 }
 
+const BLOB_KIND_ORDER: Record<LibraryBackupBlobKind, number> = { epub: 0, cover: 1, voice: 2 };
+
 function compareBlobDescriptors(
-  a: { kind: "epub" | "cover"; sha256: string; ext?: string },
-  b: { kind: "epub" | "cover"; sha256: string; ext?: string },
+  a: { kind: LibraryBackupBlobKind; sha256: string; ext?: string },
+  b: { kind: LibraryBackupBlobKind; sha256: string; ext?: string },
 ): number {
   if (a.kind !== b.kind) {
-    return a.kind === "epub" ? -1 : 1;
+    return BLOB_KIND_ORDER[a.kind] - BLOB_KIND_ORDER[b.kind];
   }
   return compareCodePoints(a.sha256, b.sha256) || compareCodePoints(a.ext ?? "", b.ext ?? "");
 }
 
 function toManifestBlobEntry(blob: {
-  readonly kind: "epub" | "cover";
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256: string;
   readonly ext?: string;
   readonly sourcePath: string;
@@ -355,6 +382,14 @@ function toManifestBlobEntry(blob: {
   if (blob.kind === "epub") {
     return {
       kind: "epub",
+      path: blob.archivePath,
+      sha256: blob.sha256,
+      bytes: blob.bytes,
+    };
+  }
+  if (blob.kind === "voice") {
+    return {
+      kind: "voice",
       path: blob.archivePath,
       sha256: blob.sha256,
       bytes: blob.bytes,
@@ -376,7 +411,7 @@ async function writeLibraryBackupArchiveFile(options: {
   readonly targetPath: string;
   readonly records: LibraryBackupRecords;
   readonly blobs: readonly {
-    readonly kind: "epub" | "cover";
+    readonly kind: LibraryBackupBlobKind;
     readonly sha256: string;
     readonly ext?: string;
     readonly sourcePath: string;
@@ -541,7 +576,7 @@ export async function exportLibraryBackup(
         }
 
         const blobsToArchive: Array<{
-          kind: "epub" | "cover";
+          kind: LibraryBackupBlobKind;
           sha256: string;
           ext?: string;
           sourcePath: string;
@@ -882,7 +917,7 @@ function parseManifestBuffer(buffer: Buffer):
 
 function parseRecordsBuffer(
   buffer: Buffer,
-  formatVersion: 1 | 2 | 3 | 4 | 5,
+  formatVersion: 1 | 2 | 3 | 4 | 5 | 6,
 ): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
@@ -903,6 +938,7 @@ function parseRecordsBuffer(
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
+      voices: [],
     };
   } else if (formatVersion === 2) {
     const parsed = LibraryBackupRecordsV2Schema.safeParse(raw);
@@ -912,6 +948,7 @@ function parseRecordsBuffer(
     records = {
       ...parsed.data,
       highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
+      voices: [],
     };
   } else if (formatVersion === 3) {
     const parsed = LibraryBackupRecordsV3Schema.safeParse(raw);
@@ -921,10 +958,28 @@ function parseRecordsBuffer(
     records = {
       ...parsed.data,
       highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
+      voices: [],
+    };
+  } else if (formatVersion === 4) {
+    const parsed = LibraryBackupRecordsV4Schema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = {
+      ...parsed.data,
+      voices: [],
+    };
+  } else if (formatVersion === 5) {
+    const parsed = LibraryBackupRecordsV5Schema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = {
+      ...parsed.data,
+      voices: [],
     };
   } else {
-    const schema = formatVersion === 4 ? LibraryBackupRecordsV4Schema : LibraryBackupRecordsSchema;
-    const parsed = schema.safeParse(raw);
+    const parsed = LibraryBackupRecordsSchema.safeParse(raw);
     if (!parsed.success) {
       throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
     }
@@ -1022,7 +1077,7 @@ function validateArchiveFacts(params: {
   const requiredBlobs = buildRequiredBlobs(records);
   for (const requiredPath of requiredBlobs.keys()) {
     if (!manifestBlobs.has(requiredPath)) {
-      throw new BackupValidationFailure("missing-blob", "The backup is missing a book file.");
+      throw new BackupValidationFailure("missing-blob", "The backup is missing a required file.");
     }
   }
   for (const manifestPath of manifestBlobs.keys()) {
@@ -1030,7 +1085,6 @@ function validateArchiveFacts(params: {
       throw new BackupValidationFailure("extra-blob", "The backup contains an unreferenced file.");
     }
   }
-
   return {
     manifest,
     records,
@@ -1041,12 +1095,15 @@ function validateArchiveFacts(params: {
 
 function stagingBlobPath(
   stagingDir: string,
-  kind: "epub" | "cover",
+  kind: LibraryBackupBlobKind,
   sha256: string,
   ext?: string,
 ): string {
   if (kind === "epub") {
     return join(stagingDir, "blobs", "epubs", `${sha256}.epub`);
+  }
+  if (kind === "voice") {
+    return join(stagingDir, "blobs", "voices", `${sha256}.wav`);
   }
   if (!ext || !COVER_EXTENSION_SET.has(ext)) {
     throw new StagingIoFailure();
@@ -1143,7 +1200,9 @@ async function processLibraryBackupArchive(
           ? limits.maxManifestBytes
           : classification.type === "records"
             ? limits.maxRecordsBytes
-            : limits.maxBlobBytes;
+            : classification.kind === "voice"
+              ? Math.min(limits.maxBlobBytes, MAX_CUSTOM_VOICE_WAV_BYTES)
+              : limits.maxBlobBytes;
       if (uncompressedSize > entryCap) {
         throw new BackupValidationFailure(
           "limit-exceeded",
@@ -1180,7 +1239,7 @@ async function processLibraryBackupArchive(
 
       const fact = await readEntryData(zip, entry, {
         maxBytes: entryCap,
-        collect: classification.type !== "blob",
+        collect: classification.type !== "blob" || classification.kind === "voice",
         ...(tempPath ? { tempPath } : {}),
       });
 
@@ -1195,8 +1254,28 @@ async function processLibraryBackupArchive(
       } else if (classification.type === "records") {
         recordsFact = fact;
       } else {
+        let blobFact: ArchiveEntryFact = fact;
+        if (classification.kind === "voice") {
+          try {
+            if (!fact.buffer) {
+              throw new Error("Missing voice audio bytes.");
+            }
+            validateCustomVoiceWav(fact.buffer);
+          } catch {
+            throw new BackupValidationFailure(
+              "invalid-voice-audio",
+              "The backup contains an invalid Custom Voice audio file.",
+            );
+          }
+          // Validate one voice entry at a time without retaining audio bytes for the whole archive.
+          blobFact = {
+            bytes: fact.bytes,
+            sha256: fact.sha256,
+            ...(fact.tempPath ? { tempPath: fact.tempPath } : {}),
+          };
+        }
         blobFacts.set(entry.fileName, {
-          ...fact,
+          ...blobFact,
           kind: classification.kind,
           sha256FromPath: classification.sha256,
           ...(classification.ext ? { ext: classification.ext } : {}),

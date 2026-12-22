@@ -1,5 +1,6 @@
 import {
   type AppSettings,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
   type CancelModelDownloadRequest,
   type CancelModelDownloadResponse,
   type CreateCustomVoiceRequest,
@@ -55,6 +56,11 @@ import type {
   PlatformAdapterSet,
   ReadAloudNowPlayingAdapter,
 } from "../adapters/interfaces.js";
+import {
+  type DeletedCustomVoiceFallbackOptions,
+  applyDeletedCustomVoiceFallback,
+  reconcileSyncedCustomVoices,
+} from "./custom-voice-reconciliation.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
 import {
   type DictationClock,
@@ -78,18 +84,6 @@ import {
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
 const MODEL_UNLOAD_TIMEOUT_MS = 1_500;
-
-const KOKORO_FALLBACK_TTS = {
-  providerId: "kokoro-tts",
-  modelId: "mlx-community/Kokoro-82M-bf16",
-  voiceId: "af_heart",
-} as const;
-
-const MOCK_FALLBACK_TTS = {
-  providerId: "mock-tts",
-  modelId: "mock-tts-qwen-warm",
-  voiceId: "alba-en",
-} as const;
 
 export interface AppControllerDeps {
   settingsStore: SettingsStore;
@@ -562,6 +556,9 @@ export class AppController {
         delete nextDownloads[key];
       }
       this.setState({ modelDownloads: nextDownloads });
+      if (event.state === "ready") {
+        void this.refreshWorker();
+      }
       return;
     }
 
@@ -767,7 +764,7 @@ export class AppController {
     return this.customVoiceStore;
   }
 
-  private async syncWorkerVoices(): Promise<void> {
+  async syncWorkerVoices(): Promise<void> {
     await this.listProviders().catch(() => undefined);
   }
 
@@ -776,7 +773,12 @@ export class AppController {
   }
 
   async createCustomVoice(request: CreateCustomVoiceRequest): Promise<CustomVoice> {
-    const created = this.requireCustomVoiceStore().create(request);
+    const activeTts = this.settingsStore.get().tts;
+    const createdWith =
+      request.source === "cloned" && activeTts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID
+        ? { providerId: CUSTOM_VOICE_BASE_PROVIDER_ID, modelId: activeTts.modelId }
+        : null;
+    const created = this.requireCustomVoiceStore().create(request, { createdWith });
     await this.syncWorkerVoices();
     return created;
   }
@@ -787,29 +789,42 @@ export class AppController {
     return updated;
   }
 
+  private customVoiceFallbackOptions(): DeletedCustomVoiceFallbackOptions {
+    return {
+      getCurrentTts: () => this.settingsStore.get().tts,
+      getRuntimeState: () => ({
+        workerHealth: this.state.workerHealth,
+        providers: this.state.providers,
+      }),
+      updateSettings: (patch) => this.updateSettings(patch),
+    };
+  }
+
   async deleteCustomVoice(voiceId: string): Promise<boolean> {
     const deleted = this.requireCustomVoiceStore().delete(voiceId);
     if (!deleted) {
       return false;
     }
 
-    const currentTts = this.settingsStore.get().tts;
-    if (
-      (currentTts.providerId === "qwen3-tts-base" || currentTts.providerId === "mock-tts") &&
-      currentTts.voiceId === voiceId
-    ) {
-      const useMockFallback =
-        currentTts.providerId === "mock-tts" ||
-        (this.state.workerHealth?.mock_mode === true &&
-          this.state.providers.tts.some((provider) => provider.id === "mock-tts") &&
-          !this.state.providers.tts.some((provider) => provider.id === "kokoro-tts"));
-      await this.updateSettings({
-        tts: useMockFallback ? { ...MOCK_FALLBACK_TTS } : { ...KOKORO_FALLBACK_TTS },
-      });
+    try {
+      await applyDeletedCustomVoiceFallback([voiceId], this.customVoiceFallbackOptions());
+    } finally {
+      await this.syncWorkerVoices();
     }
-
-    await this.syncWorkerVoices();
     return true;
+  }
+
+  async handleSyncedCustomVoiceChanges(): Promise<void> {
+    try {
+      if (this.customVoiceStore) {
+        await reconcileSyncedCustomVoices({
+          customVoiceStore: this.customVoiceStore,
+          ...this.customVoiceFallbackOptions(),
+        });
+      }
+    } finally {
+      await this.refreshWorker();
+    }
   }
 
   getCustomVoiceAudio(voiceId: string): Uint8Array {

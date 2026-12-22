@@ -1,10 +1,12 @@
 import type {
   SyncBookRecord,
   SyncCollectionRecord,
+  SyncCustomVoiceRecord,
   SyncRecords,
   SyncSnapshotRecords,
 } from "@tranquility/shared";
 
+import { createSyncSnapshot } from "../../src/main/core/sync-snapshot.js";
 import type { SyncStoragePort } from "../../src/main/core/sync-storage-port.js";
 
 export const REAL_SHA = "a".repeat(64);
@@ -22,6 +24,7 @@ export const emptySnapshotRecords = (): SyncSnapshotRecords => ({
   narrationSettings: [],
   pronunciationEntries: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 export const emptyRecords = (): SyncRecords => ({
@@ -29,7 +32,16 @@ export const emptyRecords = (): SyncRecords => ({
 });
 
 export const legacyV3SnapshotRecords = () => {
-  const { highlightPalette: _highlightPalette, ...records } = emptySnapshotRecords();
+  const {
+    highlightPalette: _highlightPalette,
+    voices: _voices,
+    ...records
+  } = emptySnapshotRecords();
+  return records;
+};
+
+export const legacyV5SnapshotRecords = () => {
+  const { voices: _voices, ...records } = emptySnapshotRecords();
   return records;
 };
 
@@ -86,11 +98,35 @@ export const makeCollection = (
   ...overrides,
 });
 
+export const makeVoice = (
+  overrides: Partial<SyncCustomVoiceRecord> & Pick<SyncCustomVoiceRecord, "id">,
+): SyncCustomVoiceRecord => ({
+  name: "Calm Clara",
+  language: "en",
+  source: "designed",
+  description: "Warm studio voice",
+  refText: "Good evening.",
+  orbPalette: "sage",
+  orbSeed: 4.2,
+  durationSec: 7,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base",
+  audioSha256: "b".repeat(64),
+  updatedAt: "2026-12-17T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: DEVICE_A,
+  ...overrides,
+});
+
 export const makeSnapshot = (
   overrides: Record<string, unknown> = {},
   records: Record<string, unknown> = {},
 ) => ({
-  formatVersion: 5,
+  formatVersion: 6,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",
@@ -102,6 +138,33 @@ export const makeSnapshot = (
   },
   ...overrides,
 });
+
+export interface SerializedSnapshotFixtureOptions {
+  books?: SyncBookRecord[];
+  voices?: SyncCustomVoiceRecord[];
+  formatVersion?: number;
+}
+
+export function serializeSnapshotFixture(
+  writerDeviceId: string,
+  options: SerializedSnapshotFixtureOptions = {},
+): string {
+  const snapshot = createSyncSnapshot({
+    writerDeviceId,
+    appVersion: "0.1.0",
+    exportedAt: "2026-12-20T04:00:00.000Z",
+    records: {
+      ...emptyRecords(),
+      ...(options.books ? { books: options.books } : {}),
+      ...(options.voices ? { voices: options.voices } : {}),
+    },
+  });
+  return JSON.stringify(
+    options.formatVersion === undefined
+      ? snapshot
+      : { ...snapshot, formatVersion: options.formatVersion },
+  );
+}
 
 export const createFakeStorage = (overrides: Partial<SyncStoragePort> = {}) => {
   const writes: Array<{ records: SyncRecords; onCommitted?: () => void }> = [];

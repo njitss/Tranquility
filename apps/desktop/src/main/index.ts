@@ -4,6 +4,7 @@ import {
   IPC_CHANNELS,
   type LibraryChangeEvent,
   type ReadAloudCommand,
+  customVoiceImportApplied,
   resolveNativeThemeSource,
 } from "@tranquility/shared";
 import {
@@ -38,15 +39,16 @@ import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
 import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
+import { CloudSummaryService } from "./core/cloud-summary-service.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
 import { GoogleDriveApiClient } from "./core/google-drive-api.js";
+import { GoogleDriveCloudSummaryReader } from "./core/google-drive-cloud-summary.js";
 import {
   GoogleDriveOAuthClient,
   resolveGoogleDriveOAuthConfig,
 } from "./core/google-drive-oauth.js";
-import { GoogleDriveRemoteBooksLister } from "./core/google-drive-remote-books.js";
 import {
   GoogleDriveConnectionService,
   createGoogleDriveSyncTransportFactory,
@@ -63,16 +65,21 @@ import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
 import { createProviderSyncTransportFactory } from "./core/provider-sync-transport.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
-import { RemoteBooksListingService } from "./core/remote-books-listing.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
 import { UpdateService } from "./core/update-service.js";
+import {
+  createCustomVoiceExportSource,
+  exportCustomVoiceArchive,
+  importCustomVoiceArchives,
+} from "./core/voice-transfer.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import {
   type LibraryBackupIpcPort,
   type StorageSyncIpcPort,
+  type VoiceTransferIpcPort,
   registerIpcHandlers,
 } from "./ipc-handlers.js";
 import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
@@ -155,7 +162,6 @@ async function bootstrapApplication(): Promise<void> {
   const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
-  const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
   const helperPath = resolveMacHelperPath({
@@ -271,6 +277,10 @@ async function bootstrapApplication(): Promise<void> {
     ),
   });
   cleanup.add("library-repository", () => libraryRepository.close());
+  const customVoiceStore = new CustomVoiceStore({
+    voicesDir,
+    repository: libraryRepository,
+  });
 
   let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({
@@ -331,6 +341,10 @@ async function bootstrapApplication(): Promise<void> {
       }
     }
   };
+  const handleSyncLibraryChanged = (): void => {
+    void appController.handleSyncedCustomVoiceChanges().catch(() => undefined);
+    broadcastLibraryChanged();
+  };
   const createSyncTransport = createProviderSyncTransportFactory({
     userDataDir: runtime.userDataDir,
     appBundlePath: app.getAppPath(),
@@ -359,7 +373,7 @@ async function bootstrapApplication(): Promise<void> {
     createTransport: createSyncTransport,
     createGoogleDriveTransport: googleDriveService.createTransport,
     runBlobPass: createBookBlobPass(blobStore),
-    onLibraryChanged: broadcastLibraryChanged,
+    onLibraryChanged: handleSyncLibraryChanged,
   });
   syncEngineRef.current = syncEngine;
   cleanup.add("google-drive-connect", () => googleDriveService.cancelConnect());
@@ -504,22 +518,22 @@ async function bootstrapApplication(): Promise<void> {
     const storage = settingsStore.get().storage;
     return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
   };
-  const googleDriveRemoteBooks = new GoogleDriveRemoteBooksLister({
+  const googleDriveCloudSummary = new GoogleDriveCloudSummaryReader({
     client: new GoogleDriveApiClient({
       getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
     }),
     isConnected: isGoogleDriveConnectedInSettings,
   });
-  const remoteBooksListing = new RemoteBooksListingService({
+  const cloudSummaryService = new CloudSummaryService({
     isGoogleDriveConnected: isGoogleDriveConnectedInSettings,
-    googleDriveLister: googleDriveRemoteBooks,
+    googleDriveReader: googleDriveCloudSummary,
     getConnectedFolderPath: () => settingsStore.get().storage.syncFolderPath,
     isFolderConnected: (folderPath) => {
       const storage = settingsStore.get().storage;
       return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
     },
   });
-  cleanup.add("remote-books-listing", () => remoteBooksListing.dispose());
+  cleanup.add("cloud-summary-service", () => cloudSummaryService.dispose());
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
@@ -544,7 +558,7 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listRemoteBooks: () => remoteBooksListing.listBooks(),
+    getCloudSummary: () => cloudSummaryService.getSummary(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();
@@ -581,30 +595,39 @@ async function bootstrapApplication(): Promise<void> {
     onLibraryChanged: () => {
       broadcastLibraryChanged();
     },
+    reconcileCustomVoices: () => appController.handleSyncedCustomVoiceChanges(),
     sync: syncEngine,
   });
+  const pickSavePath = async (options: {
+    readonly title: string;
+    readonly defaultPath: string;
+    readonly filters: readonly {
+      readonly name: string;
+      readonly extensions: readonly string[];
+    }[];
+  }): Promise<string | null> => {
+    const parent = settingsWindow?.getWindow() ?? undefined;
+    const saveOptions = {
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: options.filters.map((filter) => ({
+        name: filter.name,
+        extensions: [...filter.extensions],
+      })),
+    };
+    const result = parent
+      ? await dialog.showSaveDialog(parent, saveOptions)
+      : await dialog.showSaveDialog(saveOptions);
+    if (result.canceled || !result.filePath) {
+      return null;
+    }
+    return result.filePath;
+  };
   const libraryBackupPort: LibraryBackupIpcPort = {
     exportLibraryBackup: () =>
       exportLibraryBackup({
         source: libraryRepository,
-        pickSavePath: async (options) => {
-          const parent = settingsWindow?.getWindow() ?? undefined;
-          const saveOptions = {
-            title: options.title,
-            defaultPath: options.defaultPath,
-            filters: options.filters.map((filter) => ({
-              name: filter.name,
-              extensions: [...filter.extensions],
-            })),
-          };
-          const result = parent
-            ? await dialog.showSaveDialog(parent, saveOptions)
-            : await dialog.showSaveDialog(saveOptions);
-          if (result.canceled || !result.filePath) {
-            return null;
-          }
-          return result.filePath;
-        },
+        pickSavePath,
         documentsDir: app.getPath("documents"),
         appVersion: app.getVersion(),
         withSyncHold: (task) => syncEngine.withExportHold(task),
@@ -614,6 +637,54 @@ async function bootstrapApplication(): Promise<void> {
       libraryBackupRestoreService.confirmLibraryRestore(restoreToken),
     cancelLibraryRestore: (restoreToken) =>
       libraryBackupRestoreService.cancelLibraryRestore(restoreToken),
+  };
+  const voiceExportSource = createCustomVoiceExportSource({
+    repository: libraryRepository,
+    blobStore,
+  });
+  const pickVoiceArchivePaths = async (options: {
+    readonly title: string;
+    readonly filters: readonly {
+      readonly name: string;
+      readonly extensions: readonly string[];
+    }[];
+    readonly properties: readonly ("openFile" | "multiSelections")[];
+  }): Promise<readonly string[] | null> => {
+    const parent = settingsWindow?.getWindow() ?? undefined;
+    const openOptions = {
+      title: options.title,
+      filters: options.filters.map((filter) => ({
+        name: filter.name,
+        extensions: [...filter.extensions],
+      })),
+      properties: options.properties.map((property) => property),
+    };
+    const result = parent
+      ? await dialog.showOpenDialog(parent, openOptions)
+      : await dialog.showOpenDialog(openOptions);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths;
+  };
+  const voiceTransferPort: VoiceTransferIpcPort = {
+    exportCustomVoice: (voiceId) =>
+      exportCustomVoiceArchive({
+        voiceId,
+        source: voiceExportSource,
+        documentsDir: app.getPath("documents"),
+        pickSavePath,
+      }),
+    importCustomVoices: async () => {
+      const result = await importCustomVoiceArchives({
+        customVoiceStore,
+        pickArchivePaths: pickVoiceArchivePaths,
+      });
+      if (customVoiceImportApplied(result)) {
+        await appController.syncWorkerVoices();
+      }
+      return result;
+    },
   };
   const unregisterIpc = registerIpcHandlers(
     appController,
@@ -646,6 +717,7 @@ async function bootstrapApplication(): Promise<void> {
       updateService,
       sync: storageSyncPort,
       libraryBackup: libraryBackupPort,
+      voiceTransfer: voiceTransferPort,
       onLibraryMutated: () => {
         if (!lifecycleController.isQuitting()) {
           syncEngine.notifyLibraryChanged();

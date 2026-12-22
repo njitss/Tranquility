@@ -296,7 +296,7 @@ describe("Library backup archive core", () => {
     const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
     expect(manifest).toMatchObject({
       format: "tranquility-library-backup",
-      formatVersion: 5,
+      formatVersion: 6,
       createdAt: "2026-12-20T10:00:00.000Z",
       appVersion: "0.1.0",
       records: {
@@ -325,6 +325,7 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
+    expect(repoRecords.voices).toEqual([]);
     expect(records).toEqual(repoRecords);
     expect(records.highlightPalette.map((record) => record.id)).toEqual([
       "botanical-sage",
@@ -466,7 +467,7 @@ describe("Library backup archive core", () => {
     if (validated.status !== "valid") {
       throw new Error("Expected valid archive");
     }
-    expect(validated.manifest.formatVersion).toBe(5);
+    expect(validated.manifest.formatVersion).toBe(6);
     const exportedRecords = repo.exportSyncRecords();
     expect(validated.records.collections).toEqual(exportedRecords.collections);
     expect(validated.records.highlightPalette).toEqual(exportedRecords.highlightPalette);

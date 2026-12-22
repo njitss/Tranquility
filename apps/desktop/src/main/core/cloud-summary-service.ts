@@ -1,15 +1,15 @@
-import type { RemoteBooksResult } from "@tranquility/shared";
-import { FolderRemoteBooksLister } from "./folder-remote-books.js";
+import type { CloudSummaryResult } from "@tranquility/shared";
+import { FolderCloudSummaryReader } from "./folder-cloud-summary.js";
 import { WorkerProviderFileSystem } from "./provider-fs-worker-client.js";
 import type { DisposableProviderFileSystem } from "./provider-sync-transport.js";
 
-export interface RemoteBooksLister {
-  listBooks(options?: { signal?: AbortSignal }): Promise<RemoteBooksResult>;
+export interface CloudSummaryReader {
+  getSummary(options?: { signal?: AbortSignal }): Promise<CloudSummaryResult>;
 }
 
-export interface RemoteBooksListingServiceOptions {
+export interface CloudSummaryServiceOptions {
   isGoogleDriveConnected: () => boolean;
-  googleDriveLister: RemoteBooksLister;
+  googleDriveReader: CloudSummaryReader;
   getConnectedFolderPath: () => string | null;
   isFolderConnected: (folderPath: string) => boolean;
   createFolderFileSystem?: () => DisposableProviderFileSystem;
@@ -24,26 +24,26 @@ function disposeFileSystem(fs: DisposableProviderFileSystem): Promise<void> {
 }
 
 /**
- * Owns the single active Remote Books listing in the main process. Starting a
- * new listing aborts and cancels the previous one so folder workers are
+ * Owns the single active Cloud Summary read in the main process. Starting a
+ * new summary aborts and cancels the previous one so folder workers are
  * disposed promptly and superseded results never reach the renderer.
  */
-export class RemoteBooksListingService {
-  private readonly options: RemoteBooksListingServiceOptions;
+export class CloudSummaryService {
+  private readonly options: CloudSummaryServiceOptions;
   private active: { controller: AbortController; requestId: number } | null = null;
   private nextRequestId = 0;
 
-  constructor(options: RemoteBooksListingServiceOptions) {
+  constructor(options: CloudSummaryServiceOptions) {
     this.options = options;
   }
 
-  listBooks(): Promise<RemoteBooksResult> {
+  getSummary(): Promise<CloudSummaryResult> {
     this.active?.controller.abort();
     const requestId = this.nextRequestId + 1;
     this.nextRequestId = requestId;
     const controller = new AbortController();
     this.active = { controller, requestId };
-    return this.runListing(controller, requestId).finally(() => {
+    return this.runSummary(controller, requestId).finally(() => {
       if (this.active?.requestId === requestId) {
         this.active = null;
       }
@@ -55,22 +55,22 @@ export class RemoteBooksListingService {
     this.active = null;
   }
 
-  private async runListing(
+  private async runSummary(
     controller: AbortController,
     requestId: number,
-  ): Promise<RemoteBooksResult> {
+  ): Promise<CloudSummaryResult> {
     const isCurrent = (): boolean =>
       this.active?.requestId === requestId && !controller.signal.aborted;
     try {
-      let result: RemoteBooksResult;
+      let result: CloudSummaryResult;
       if (this.options.isGoogleDriveConnected()) {
-        result = await this.options.googleDriveLister.listBooks({ signal: controller.signal });
+        result = await this.options.googleDriveReader.getSummary({ signal: controller.signal });
       } else {
         const folderPath = this.options.getConnectedFolderPath();
         if (!folderPath) {
           return { status: "error", reason: "disconnected" };
         }
-        result = await this.listFolder(folderPath, controller.signal);
+        result = await this.readFolder(folderPath, controller.signal);
       }
       return isCurrent() ? result : { status: "error", reason: "cancelled" };
     } catch {
@@ -80,7 +80,7 @@ export class RemoteBooksListingService {
     }
   }
 
-  private async listFolder(folderPath: string, signal: AbortSignal): Promise<RemoteBooksResult> {
+  private async readFolder(folderPath: string, signal: AbortSignal): Promise<CloudSummaryResult> {
     const createFileSystem =
       this.options.createFolderFileSystem ?? (() => new WorkerProviderFileSystem());
     const fs = createFileSystem();
@@ -98,13 +98,13 @@ export class RemoteBooksListingService {
       signal.addEventListener("abort", disposeOnAbort, { once: true });
     }
     try {
-      const lister = new FolderRemoteBooksLister({
+      const reader = new FolderCloudSummaryReader({
         folderPath,
         fs,
         signal,
         isConnected: () => this.options.isFolderConnected(folderPath),
       });
-      return await lister.listBooks({ signal });
+      return await reader.getSummary({ signal });
     } finally {
       signal.removeEventListener("abort", disposeOnAbort);
       await disposeOnce();

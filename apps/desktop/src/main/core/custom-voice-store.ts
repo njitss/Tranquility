@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -17,11 +17,14 @@ import {
   CreateCustomVoiceRequestSchema,
   type CustomVoice,
   CustomVoiceIdSchema,
+  type CustomVoiceProvenance,
+  CustomVoiceProvenanceSchema,
   CustomVoiceSchema,
   type UpdateCustomVoiceRequest,
   UpdateCustomVoiceRequestSchema,
-  pickOrbPaletteAndSeed,
+  VOICE_DESIGN_PROVENANCE,
 } from "@tranquility/shared";
+import type { SqliteLibraryRepository, StoredCustomVoice } from "./sqlite-library-repository.js";
 
 export const MAX_CUSTOM_VOICE_WAV_BYTES = 10 * 1024 * 1024;
 export const CUSTOM_VOICE_SAMPLE_RATE = 24_000;
@@ -36,6 +39,15 @@ const MAX_FRAMES = CUSTOM_VOICE_SAMPLE_RATE * MAX_CUSTOM_VOICE_DURATION_SEC;
 
 export interface CustomVoiceStoreOptions {
   voicesDir: string;
+  repository: SqliteLibraryRepository;
+}
+
+export interface CustomVoiceStoreCreateOptions {
+  createdWith?: CustomVoiceProvenance | null;
+}
+
+export interface CustomVoiceReconcileResult {
+  readonly tombstonedVoiceIds: string[];
 }
 
 function readFourCC(bytes: Uint8Array, offset: number): string {
@@ -157,15 +169,31 @@ function writeAtomic(targetPath: string, data: Uint8Array | string): void {
   }
 }
 
+function toUint8Array(buffer: Buffer): Uint8Array {
+  return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+}
+
+function storedVoiceReconcileSignature(stored: StoredCustomVoice): string {
+  return `${stored.voice.updatedAt}\u0000${stored.audioSha256}\u0000${stored.deletedAt ?? ""}\u0000${JSON.stringify(stored.voice)}`;
+}
+
 /**
- * Persists Custom Voice bundles (<voicesDir>/<id>/{voice.json, reference.wav}) for the inference worker.
+ * Authoritative Custom Voice operations backed by SQLite and the voice blob
+ * store, plus materialization of the derived worker bundle projection under
+ * <voicesDir>/<id>/{voice.json, reference.wav}.
  */
 export class CustomVoiceStore {
   readonly voicesDir: string;
 
+  private readonly repository: SqliteLibraryRepository;
+  private readonly reconciledActiveSignatures = new Map<string, string>();
+  private readonly reconciledTombstoneSignatures = new Map<string, string>();
+
   constructor(options: CustomVoiceStoreOptions) {
     this.voicesDir = options.voicesDir;
+    this.repository = options.repository;
     mkdirSync(this.voicesDir, { recursive: true });
+    this.backfillLegacyBundles();
   }
 
   private resolveSafeBundleDir(voiceId: string): string | null {
@@ -193,133 +221,371 @@ export class CustomVoiceStore {
     }
   }
 
-  private readBundle(bundleDir: string, expectedId: string): CustomVoice | null {
-    const metaPath = join(bundleDir, "voice.json");
-    const wavPath = join(bundleDir, "reference.wav");
-    try {
-      if (!existsSync(metaPath) || !existsSync(wavPath)) {
-        return null;
-      }
-      const metaStat = lstatSync(metaPath);
-      const wavStat = lstatSync(wavPath);
-      if (!metaStat.isFile() || !wavStat.isFile() || wavStat.size <= 0) {
-        return null;
-      }
-      const parsed = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
-      return parsed.id === expectedId ? parsed : null;
-    } catch {
-      return null;
+  private assertProjectionTargetSafe(voiceId: string): void {
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    if (!existsSync(this.voicesDir)) {
+      return;
+    }
+    const rootReal = realpathSync(this.voicesDir);
+    const candidate = join(rootReal, id);
+    if (!existsSync(candidate)) {
+      return;
+    }
+    const stat = lstatSync(candidate);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Custom Voice bundle path for '${id}' is not a safe directory.`);
+    }
+    const resolved = realpathSync(candidate);
+    if (resolved !== candidate) {
+      throw new Error(`Custom Voice bundle path for '${id}' is not a safe directory.`);
     }
   }
 
-  list(): CustomVoice[] {
-    if (!existsSync(this.voicesDir)) {
-      return [];
+  private ensureProjectionDir(voiceId: string): string {
+    this.assertProjectionTargetSafe(voiceId);
+    const id = CustomVoiceIdSchema.parse(voiceId);
+    mkdirSync(this.voicesDir, { recursive: true });
+    const rootReal = realpathSync(this.voicesDir);
+    const candidate = join(rootReal, id);
+    if (!existsSync(candidate)) {
+      mkdirSync(candidate);
     }
+    return candidate;
+  }
+
+  private materializeProjection(voice: CustomVoice, audioBytes: Uint8Array): void {
+    const bundleDir = this.ensureProjectionDir(voice.id);
+    // Write reference.wav before voice.json so the worker never sees metadata without audio.
+    writeAtomic(join(bundleDir, "reference.wav"), audioBytes);
+    writeAtomic(join(bundleDir, "voice.json"), `${JSON.stringify(voice, null, 2)}\n`);
+  }
+
+  private removeProjection(voiceId: string): void {
+    const bundleDir = this.resolveSafeBundleDir(voiceId);
+    if (!bundleDir) {
+      return;
+    }
+    rmSync(bundleDir, { recursive: true, force: true });
+  }
+
+  private projectionMatches(stored: StoredCustomVoice): boolean {
+    const bundleDir = this.resolveSafeBundleDir(stored.voice.id);
+    if (!bundleDir) {
+      return false;
+    }
+    try {
+      const metaPath = join(bundleDir, "voice.json");
+      const wavPath = join(bundleDir, "reference.wav");
+      if (!existsSync(metaPath) || !existsSync(wavPath)) {
+        return false;
+      }
+      if (!lstatSync(metaPath).isFile() || !lstatSync(wavPath).isFile()) {
+        return false;
+      }
+      const projected = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
+      if (JSON.stringify(projected) !== JSON.stringify(stored.voice)) {
+        return false;
+      }
+      const wavSha256 = createHash("sha256").update(readFileSync(wavPath)).digest("hex");
+      return wavSha256 === stored.audioSha256;
+    } catch {
+      return false;
+    }
+  }
+
+  private reconcileActiveProjection(stored: StoredCustomVoice): boolean {
+    try {
+      if (this.projectionMatches(stored)) {
+        return true;
+      }
+      this.materializeProjection(
+        stored.voice,
+        this.repository.readCustomVoiceAudio(stored.voice.id),
+      );
+      return true;
+    } catch {
+      // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+      return false;
+    }
+  }
+
+  private reconcileTombstonedVoice(stored: StoredCustomVoice): boolean {
+    let cleaned = true;
+    try {
+      this.removeProjection(stored.voice.id);
+    } catch {
+      // Projection cleanup is best-effort; sync must keep the merged Library data.
+      cleaned = false;
+    }
+    try {
+      this.repository.deleteUnreferencedCustomVoiceAudio(stored.audioSha256);
+    } catch {
+      // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
+      cleaned = false;
+    }
+    return cleaned;
+  }
+
+  private rememberMaterializedProjection(stored: StoredCustomVoice): void {
+    this.reconciledActiveSignatures.set(stored.voice.id, storedVoiceReconcileSignature(stored));
+    this.reconciledTombstoneSignatures.delete(stored.voice.id);
+  }
+
+  /**
+   * Materializes or updates derived worker bundles for active Custom Voices
+   * whose metadata or audio arrived through sync, and removes projections and
+   * unreferenced local audio for synced tombstones. Missing audio stays pending.
+   * Unchanged rows already reconciled by this store instance are skipped so
+   * unrelated Library sync changes do not re-read voice projections or re-walk
+   * cleaned tombstones; a new store startup reconciles every row from disk, and
+   * failed projection recovery clears the cached signature for the next retry.
+   */
+  reconcileProjections(): CustomVoiceReconcileResult {
+    const tombstonedVoiceIds: string[] = [];
+    const seenVoiceIds = new Set<string>();
+    for (const stored of this.repository.listStoredCustomVoices()) {
+      const voiceId = stored.voice.id;
+      seenVoiceIds.add(voiceId);
+      const signature = storedVoiceReconcileSignature(stored);
+      if (stored.deletedAt === null) {
+        this.reconciledTombstoneSignatures.delete(voiceId);
+        if (this.reconciledActiveSignatures.get(voiceId) === signature) {
+          continue;
+        }
+        if (this.reconcileActiveProjection(stored)) {
+          this.reconciledActiveSignatures.set(voiceId, signature);
+        } else {
+          this.reconciledActiveSignatures.delete(voiceId);
+        }
+        continue;
+      }
+      tombstonedVoiceIds.push(voiceId);
+      this.reconciledActiveSignatures.delete(voiceId);
+      if (this.reconciledTombstoneSignatures.get(voiceId) === signature) {
+        continue;
+      }
+      if (this.reconcileTombstonedVoice(stored)) {
+        this.reconciledTombstoneSignatures.set(voiceId, signature);
+      } else {
+        this.reconciledTombstoneSignatures.delete(voiceId);
+      }
+    }
+    for (const voiceId of this.reconciledActiveSignatures.keys()) {
+      if (!seenVoiceIds.has(voiceId)) {
+        this.reconciledActiveSignatures.delete(voiceId);
+      }
+    }
+    for (const voiceId of this.reconciledTombstoneSignatures.keys()) {
+      if (!seenVoiceIds.has(voiceId)) {
+        this.reconciledTombstoneSignatures.delete(voiceId);
+      }
+    }
+    return { tombstonedVoiceIds };
+  }
+
+  private backfillLegacyBundles(): void {
     const entries = readdirSync(this.voicesDir).sort();
-    const voices: CustomVoice[] = [];
     for (const entry of entries) {
       if (!CustomVoiceIdSchema.safeParse(entry).success) {
         continue;
       }
-      const bundleDir = this.resolveSafeBundleDir(entry);
-      if (!bundleDir) {
-        continue;
-      }
-      const voice = this.readBundle(bundleDir, entry);
-      if (voice) {
-        voices.push(voice);
+      try {
+        const bundleDir = this.resolveSafeBundleDir(entry);
+        if (!bundleDir) {
+          continue;
+        }
+        const existing = this.repository.getStoredCustomVoice(entry);
+        if (existing) {
+          if (existing.deletedAt !== null) {
+            this.removeProjection(entry);
+          }
+          continue;
+        }
+
+        const metaPath = join(bundleDir, "voice.json");
+        const wavPath = join(bundleDir, "reference.wav");
+        if (!existsSync(metaPath) || !existsSync(wavPath)) {
+          continue;
+        }
+        const metaStat = lstatSync(metaPath);
+        const wavStat = lstatSync(wavPath);
+        if (!metaStat.isFile() || !wavStat.isFile() || wavStat.size <= 0) {
+          continue;
+        }
+        const wavBytes = toUint8Array(readFileSync(wavPath));
+        const { durationSec } = validateCustomVoiceWav(wavBytes);
+        const parsed = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
+        if (parsed.id !== entry) {
+          continue;
+        }
+        const voice = CustomVoiceSchema.parse({ ...parsed, durationSec });
+
+        this.repository.insertCustomVoiceRecord(voice, wavBytes, (inserted) => {
+          this.materializeProjection(inserted.voice, wavBytes);
+        });
+      } catch {
+        // Skip malformed or unreadable legacy bundles, matching the legacy list() behavior.
       }
     }
-    return voices.sort(
-      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-    );
+    this.reconcileProjections();
+  }
+
+  list(): CustomVoice[] {
+    return this.repository.listCustomVoices();
   }
 
   get(voiceId: string): CustomVoice | null {
-    const bundleDir = this.resolveSafeBundleDir(voiceId);
-    if (!bundleDir) {
-      return null;
-    }
-    return this.readBundle(bundleDir, voiceId);
+    const stored = this.repository.getStoredCustomVoice(voiceId);
+    return stored && stored.deletedAt === null ? stored.voice : null;
   }
 
   getAudio(voiceId: string): Uint8Array {
-    const bundleDir = this.resolveSafeBundleDir(voiceId);
-    if (!bundleDir || !this.readBundle(bundleDir, voiceId)) {
-      throw new Error(`Custom Voice '${voiceId}' was not found.`);
-    }
-    const buffer = readFileSync(join(bundleDir, "reference.wav"));
-    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    return this.repository.readCustomVoiceAudio(voiceId);
   }
 
-  create(rawInput: CreateCustomVoiceRequest): CustomVoice {
+  create(
+    rawInput: CreateCustomVoiceRequest,
+    options: CustomVoiceStoreCreateOptions = {},
+  ): CustomVoice {
     const input = CreateCustomVoiceRequestSchema.parse(rawInput);
+    const createdWith =
+      input.source === "designed"
+        ? VOICE_DESIGN_PROVENANCE
+        : CustomVoiceProvenanceSchema.nullable().parse(options.createdWith ?? null);
     const { durationSec } = validateCustomVoiceWav(input.wavBytes);
 
-    mkdirSync(this.voicesDir, { recursive: true });
-    const id = randomUUID();
-    const bundleDir = join(this.voicesDir, id);
-    const now = new Date().toISOString();
-    const defaults = pickOrbPaletteAndSeed(id);
-
-    const voice = CustomVoiceSchema.parse({
-      id,
-      name: input.name,
-      language: input.language,
-      source: input.source,
-      description: input.description,
-      refText: input.refText,
-      orbPalette: input.orbPalette ?? defaults.orbPalette,
-      orbSeed: defaults.orbSeed,
-      durationSec,
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    mkdirSync(bundleDir, { recursive: true });
+    let attemptedId: string | null = null;
     try {
-      // Write reference.wav before voice.json so Python VoiceStore never sees metadata without audio.
-      writeAtomic(join(bundleDir, "reference.wav"), input.wavBytes);
-      writeAtomic(join(bundleDir, "voice.json"), `${JSON.stringify(voice, null, 2)}\n`);
-    } catch (err) {
-      rmSync(bundleDir, { recursive: true, force: true });
-      throw err;
+      const stored = this.repository.createCustomVoiceRecord(
+        {
+          name: input.name,
+          language: input.language,
+          source: input.source,
+          description: input.description,
+          refText: input.refText,
+          orbPalette: input.orbPalette,
+          createdWith,
+          durationSec,
+          wavBytes: input.wavBytes,
+        },
+        (inserted) => {
+          attemptedId = inserted.voice.id;
+          this.materializeProjection(inserted.voice, input.wavBytes);
+        },
+      );
+      this.rememberMaterializedProjection(stored);
+      return stored.voice;
+    } catch (error) {
+      if (attemptedId !== null) {
+        try {
+          this.removeProjection(attemptedId);
+        } catch {
+          // Best-effort cleanup of a partial projection after the row transaction rolled back.
+        }
+      }
+      throw error;
     }
+  }
 
-    return voice;
+  importVoice(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+  ): {
+    status: "imported" | "imported-copy" | "skipped-identical";
+    voice: CustomVoice;
+  } {
+    const voice = CustomVoiceSchema.parse(voiceInput);
+    validateCustomVoiceWav(audioBytes);
+    let attemptedId: string | null = null;
+    try {
+      const result = this.repository.importCustomVoiceRecord(voice, audioBytes, (inserted) => {
+        attemptedId = inserted.voice.id;
+        this.materializeProjection(inserted.voice, audioBytes);
+      });
+      if (result.status !== "skipped-identical") {
+        this.rememberMaterializedProjection(result.stored);
+      }
+      return { status: result.status, voice: result.stored.voice };
+    } catch (error) {
+      if (attemptedId !== null) {
+        try {
+          this.removeProjection(attemptedId);
+        } catch {
+          // Best-effort cleanup of a partial projection after the row transaction rolled back.
+        }
+      }
+      throw error;
+    }
+  }
+
+  private forgetReconciledVoice(voiceId: string): void {
+    this.reconciledActiveSignatures.delete(voiceId);
+    this.reconciledTombstoneSignatures.delete(voiceId);
+  }
+
+  private restorePersistedProjection(voiceId: string): void {
+    try {
+      const stored = this.repository.getStoredCustomVoice(voiceId);
+      if (!stored || stored.deletedAt !== null) {
+        this.forgetReconciledVoice(voiceId);
+        return;
+      }
+      this.materializeProjection(
+        stored.voice,
+        this.repository.readCustomVoiceAudio(stored.voice.id),
+      );
+      this.rememberMaterializedProjection(stored);
+    } catch {
+      // Clear cached reconciliation state so the next reconciliation retries this row instead of
+      // trusting a signature whose projection recovery failed after a rolled-back transaction.
+      this.forgetReconciledVoice(voiceId);
+    }
   }
 
   update(rawInput: UpdateCustomVoiceRequest): CustomVoice {
     const input = UpdateCustomVoiceRequestSchema.parse(rawInput);
-    const bundleDir = this.resolveSafeBundleDir(input.id);
-    const existing = bundleDir ? this.readBundle(bundleDir, input.id) : null;
-    if (!bundleDir || !existing) {
+    const existing = this.repository.getStoredCustomVoice(input.id);
+    if (!existing || existing.deletedAt !== null) {
       throw new Error(`Custom Voice '${input.id}' was not found.`);
     }
-
-    const updated = CustomVoiceSchema.parse({
-      ...existing,
-      name: input.name ?? existing.name,
-      language: input.language ?? existing.language,
-      description:
-        input.description === undefined ? existing.description : (input.description ?? undefined),
-      refText: input.refText === undefined ? existing.refText : (input.refText ?? undefined),
-      orbPalette: input.orbPalette ?? existing.orbPalette,
-      orbSeed: input.orbSeed ?? existing.orbSeed,
-      updatedAt: new Date().toISOString(),
-    });
-
-    writeAtomic(join(bundleDir, "voice.json"), `${JSON.stringify(updated, null, 2)}\n`);
-    return updated;
+    this.assertProjectionTargetSafe(input.id);
+    const audioBytes = this.repository.readCustomVoiceAudio(input.id);
+    try {
+      const updated = this.repository.updateCustomVoiceRecord(
+        input.id,
+        {
+          name: input.name,
+          language: input.language,
+          description: input.description,
+          refText: input.refText,
+          orbPalette: input.orbPalette,
+          orbSeed: input.orbSeed,
+        },
+        (stored) => {
+          this.materializeProjection(stored.voice, audioBytes);
+        },
+      );
+      if (!updated) {
+        throw new Error(`Custom Voice '${input.id}' was not found.`);
+      }
+      this.rememberMaterializedProjection(updated);
+      return updated.voice;
+    } catch (error) {
+      // If commit fails after the callback wrote the projection, restore it from the persisted row.
+      this.restorePersistedProjection(input.id);
+      throw error;
+    }
   }
 
   delete(voiceId: string): boolean {
-    const bundleDir = this.resolveSafeBundleDir(voiceId);
-    if (!bundleDir) {
-      return false;
+    try {
+      return this.repository.deleteCustomVoiceRecord(voiceId, (stored) => {
+        this.removeProjection(stored.voice.id);
+      });
+    } catch (error) {
+      // If commit fails after the callback removed the projection, restore it from the persisted row.
+      this.restorePersistedProjection(voiceId);
+      throw error;
     }
-    rmSync(bundleDir, { recursive: true, force: true });
-    return true;
   }
 }

@@ -66,18 +66,22 @@ describe("SQLite Library repository pending blobs and backup exclusions", () => 
     const { repo } = await openRepository({ userDataDir, blobStore, seed: { ...baseSeed, books } });
 
     await repo.removeBooks(["book-sample-1"]);
-    repo.restoreLibraryBackup({
-      books: [],
-      collections: [],
-      bookCollections: [],
-      highlights: [],
-      notes: [],
-      bookmarks: [],
-      highlightPalette: [],
-      narrationSettings: [],
-      pronunciationEntries: [],
-      spokenPlaces: [],
-    });
+    repo.restoreLibraryBackup(
+      {
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        highlightPalette: [],
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+        voices: [],
+      },
+      { formatVersion: 6 },
+    );
     expect(await repo.getBook("book-sample-2")).toBeNull();
     expect(blobStore.hasCover(sharedCover.sha256, sharedCover.ext)).toBe(true);
 

@@ -77,6 +77,7 @@ describe("InferenceWorkerClient", () => {
             version: "0.1.0",
             pid: 123,
             mock_mode: true,
+            voice_design_model_installed: true,
             active_stt: {
               provider_id: null,
               model_id: null,
@@ -102,6 +103,7 @@ describe("InferenceWorkerClient", () => {
 
     const health = await client.health();
     expect(health.status).toBe("ok");
+    expect(health.voice_design_model_installed).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8765/health",
       expect.objectContaining({

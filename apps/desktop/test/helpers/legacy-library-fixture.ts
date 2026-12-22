@@ -256,6 +256,59 @@ export function createFrozenV5LibraryDatabase(
   }
 }
 
+/**
+ * FROZEN v6-v7 schema additions on top of v1-v5.
+ *
+ * Copied from the released spoken_places and collection icon migrations so v7
+ * migration tests stay independent from production DDL.
+ */
+const FROZEN_LIBRARY_V6_TO_V7_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS spoken_places (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL UNIQUE,
+  cfi TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  section_index INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_spoken_places_book
+  ON spoken_places(book_id, deleted_at);
+`;
+
+export interface CreateFrozenV7LibraryDatabaseOptions
+  extends CreateFrozenV5LibraryDatabaseOptions {}
+
+export function createFrozenV7LibraryDatabase(
+  options: CreateFrozenV7LibraryDatabaseOptions,
+): string {
+  mkdirSync(options.userDataDir, { recursive: true });
+  const dbPath = join(options.userDataDir, "library.db");
+  const db = new Database(dbPath);
+  try {
+    db.pragma(`journal_mode = ${options.journalMode ?? "wal"}`);
+    db.exec(LEGACY_LIBRARY_SCHEMA_V0_SQL);
+    db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+    db.exec(FROZEN_LIBRARY_V2_TO_V4_SCHEMA_SQL);
+    db.exec(FROZEN_LIBRARY_V5_NARRATION_SETTINGS_SCHEMA_SQL);
+    db.exec(FROZEN_LIBRARY_V6_TO_V7_SCHEMA_SQL);
+    db.exec("ALTER TABLE collections ADD COLUMN icon_json TEXT");
+    db.pragma("user_version = 7");
+    const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+    insertMeta.run("device_id", options.deviceId ?? "legacy-v7-device-id");
+    if (options.seeded ?? true) {
+      insertMeta.run("seeded_v1", "1");
+    }
+    options.populate?.(db);
+    return dbPath;
+  } finally {
+    db.close();
+  }
+}
+
 export function insertLegacyBook(
   db: Database.Database,
   book: { id: string; title: string; deviceId?: string },

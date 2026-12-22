@@ -42,7 +42,7 @@ The risk-based critical-module floors cover Reading Room/Read-Aloud, main-proces
 | Main Process / Windows & Platform | `apps/desktop/src/main/windows/settings-window.ts` | 97% | 97% | 97.69% | 97.14% |
 | Main Process / Windows & Platform | `apps/desktop/src/main/windows/dock-platform.ts` | 100% | 100% | 100.00% | 100.00% |
 | Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-api.ts` | 87% | 88% | 87.70% | 88.07% |
-| Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-remote-books.ts` | 91% | 81% | 91.66% | 81.57% |
+| Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-cloud-summary.ts` | 91% | 81% | 91.82% | 81.25% |
 | Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-transport.ts` | 86% | 80% | 86.94% | 80.68% |
 | Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-oauth-loopback.ts` | 90% | 87% | 90.10% | 87.50% |
 | Google Drive / Cloud Sync | `apps/desktop/src/main/core/google-drive-oauth.ts` | 85% | 79% | 85.36% | 79.59% |

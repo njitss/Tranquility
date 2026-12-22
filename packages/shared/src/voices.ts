@@ -7,6 +7,32 @@ export const ORB_PALETTES = OrbPaletteSchema.options;
 export const CustomVoiceSourceSchema = z.enum(["designed", "cloned"]);
 export type CustomVoiceSource = z.infer<typeof CustomVoiceSourceSchema>;
 
+export const CUSTOM_VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
+export const CUSTOM_VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
+export const CUSTOM_VOICE_BASE_PROVIDER_ID = "qwen3-tts-base";
+export const CUSTOM_VOICE_BASE_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
+export const CUSTOM_VOICE_BASE_0_6B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit";
+export const CUSTOM_VOICE_PLAYBACK_ENGINE = "qwen3-tts-base";
+
+export const CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION = 1;
+export const CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME = "voice.json";
+export const CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME = "reference.wav";
+export const CUSTOM_VOICE_EXPORT_FAILED_MESSAGE = "Couldn't export this Custom Voice. Try again.";
+export const CUSTOM_VOICE_IMPORT_FAILED_MESSAGE = "Couldn't import Custom Voices. Try again.";
+
+export const CustomVoiceProvenanceSchema = z
+  .object({
+    providerId: z.string().trim().min(1),
+    modelId: z.string().trim().min(1),
+  })
+  .strict();
+export type CustomVoiceProvenance = z.infer<typeof CustomVoiceProvenanceSchema>;
+
+export const VOICE_DESIGN_PROVENANCE: CustomVoiceProvenance = {
+  providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
+};
+
 export const CustomVoiceIdSchema = z
   .string()
   .min(1)
@@ -20,7 +46,12 @@ export const CustomVoiceIdSchema = z
     "Invalid custom voice ID",
   );
 
-const OptionalNormalizedTextSchema = z.preprocess((value) => {
+export const CustomVoiceNameSchema = z.string().trim().min(1);
+export const CustomVoiceLanguageSchema = z.string().trim().min(1);
+export const CustomVoiceTimestampSchema = z.string().datetime({ offset: true });
+export const CustomVoiceDurationSchema = z.number().finite().positive();
+
+export const OptionalNormalizedTextSchema = z.preprocess((value) => {
   if (value === null || value === undefined) {
     return undefined;
   }
@@ -61,42 +92,122 @@ export const WavBytesSchema = z
     return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   });
 
-export const CustomVoiceSchema = z.object({
+const CustomVoiceWireSchema = z.object({
   id: CustomVoiceIdSchema,
-  name: z.string().trim().min(1),
-  language: z.string().trim().min(1),
+  name: CustomVoiceNameSchema,
+  language: CustomVoiceLanguageSchema,
   source: CustomVoiceSourceSchema,
   description: OptionalNormalizedTextSchema,
   refText: OptionalNormalizedTextSchema,
   orbPalette: OrbPaletteSchema,
-  orbSeed: z.number().min(1.0).max(12.0),
-  durationSec: z.number().positive(),
-  createdAt: z.string().min(1),
-  updatedAt: z.string().min(1),
+  orbSeed: z.number().finite().min(1.0).max(12.0),
+  durationSec: CustomVoiceDurationSchema,
+  createdAt: CustomVoiceTimestampSchema,
+  updatedAt: CustomVoiceTimestampSchema,
+  createdWith: CustomVoiceProvenanceSchema.nullable().optional(),
+  playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE).optional(),
 });
+
+export const CustomVoiceSchema = CustomVoiceWireSchema.transform((voice) => ({
+  ...voice,
+  createdWith: voice.createdWith ?? (voice.source === "designed" ? VOICE_DESIGN_PROVENANCE : null),
+  playbackEngine: voice.playbackEngine ?? CUSTOM_VOICE_PLAYBACK_ENGINE,
+}));
 export type CustomVoice = z.infer<typeof CustomVoiceSchema>;
 
-export const CreateCustomVoiceRequestSchema = z.object({
-  name: z.string().trim().min(1),
-  language: z.string().trim().min(1),
-  source: CustomVoiceSourceSchema,
-  description: OptionalNormalizedTextSchema,
-  refText: OptionalNormalizedTextSchema,
-  orbPalette: OrbPaletteSchema.optional(),
-  wavBytes: WavBytesSchema,
-});
+export const CreateCustomVoiceRequestSchema = z
+  .object({
+    name: CustomVoiceNameSchema,
+    language: CustomVoiceLanguageSchema,
+    source: CustomVoiceSourceSchema,
+    description: OptionalNormalizedTextSchema,
+    refText: OptionalNormalizedTextSchema,
+    orbPalette: OrbPaletteSchema.optional(),
+    wavBytes: WavBytesSchema,
+  })
+  .strict();
 export type CreateCustomVoiceRequest = z.infer<typeof CreateCustomVoiceRequestSchema>;
 
 export const UpdateCustomVoiceRequestSchema = z.object({
   id: CustomVoiceIdSchema,
-  name: z.string().trim().min(1).optional(),
-  language: z.string().trim().min(1).optional(),
+  name: CustomVoiceNameSchema.optional(),
+  language: CustomVoiceLanguageSchema.optional(),
   description: NullablePatchTextSchema,
   refText: NullablePatchTextSchema,
   orbPalette: OrbPaletteSchema.optional(),
   orbSeed: z.number().min(1.0).max(12.0).optional(),
 });
 export type UpdateCustomVoiceRequest = z.infer<typeof UpdateCustomVoiceRequestSchema>;
+
+export const CustomVoiceArchiveMetadataSchema = CustomVoiceWireSchema.extend({
+  formatVersion: z.literal(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION),
+  createdWith: CustomVoiceProvenanceSchema.nullable(),
+  playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
+}).strict();
+export type CustomVoiceArchiveMetadata = z.infer<typeof CustomVoiceArchiveMetadataSchema>;
+
+export const CustomVoiceExportResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("exported") }).strict(),
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z.object({ status: z.literal("error"), message: z.string().min(1) }).strict(),
+]);
+export type CustomVoiceExportResult = z.infer<typeof CustomVoiceExportResultSchema>;
+
+export const CustomVoiceImportOutcomeSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("imported"),
+      fileName: z.string().min(1),
+      voiceId: CustomVoiceIdSchema,
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("imported-copy"),
+      fileName: z.string().min(1),
+      voiceId: CustomVoiceIdSchema,
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("skipped-identical"),
+      fileName: z.string().min(1),
+      voiceName: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("rejected"),
+      fileName: z.string().min(1),
+      message: z.string().min(1),
+    })
+    .strict(),
+]);
+export type CustomVoiceImportOutcome = z.infer<typeof CustomVoiceImportOutcomeSchema>;
+
+export const CustomVoiceImportResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z
+    .object({
+      status: z.literal("completed"),
+      outcomes: z.array(CustomVoiceImportOutcomeSchema),
+    })
+    .strict(),
+  z.object({ status: z.literal("error"), message: z.string().min(1) }).strict(),
+]);
+export type CustomVoiceImportResult = z.infer<typeof CustomVoiceImportResultSchema>;
+
+/** True when an import completed with at least one newly stored Custom Voice. */
+export function customVoiceImportApplied(result: CustomVoiceImportResult): boolean {
+  return (
+    result.status === "completed" &&
+    result.outcomes.some(
+      (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
+    )
+  );
+}
 
 export const VoiceDesignPreviewRequestSchema = z.object({
   text: z.string().trim().min(1, "Preview text cannot be empty"),

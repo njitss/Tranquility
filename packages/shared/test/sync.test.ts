@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AppSettingsSchema,
+  CloudSummaryResultSchema,
   DEFAULT_APP_SETTINGS,
   GoogleDriveConnectErrorReasonSchema,
   GoogleDriveConnectPhaseSchema,
@@ -9,13 +10,14 @@ import {
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
   PartialAppSettingsSchema,
-  RemoteBooksResultSchema,
   SYNC_ENTITY_NAMES,
+  SYNC_SNAPSHOT_FORMAT_VERSION,
   SyncBookCollectionRecordSchema,
   SyncBookRecordSchema,
   SyncBookmarkRecordSchema,
   SyncCollectionRecordSchema,
   SyncConnectResultSchema,
+  SyncCustomVoiceRecordSchema,
   SyncDeviceIdSchema,
   SyncErrorReasonSchema,
   SyncFolderCandidateSchema,
@@ -125,6 +127,28 @@ const baseNote = {
   deviceId: "device-local",
 };
 
+const baseVoice = {
+  id: "voice-1",
+  name: "Calm Clara",
+  language: "en",
+  source: "designed" as const,
+  description: "Warm studio voice",
+  refText: "Good evening.",
+  orbPalette: "sage" as const,
+  orbSeed: 4.2,
+  durationSec: 7,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base" as const,
+  audioSha256: COVER_SHA,
+  updatedAt: "2026-12-17T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: "device-local",
+};
+
 const baseBookmark = {
   id: "bm-1",
   bookId: "book-1",
@@ -153,7 +177,134 @@ describe("Sync record contracts", () => {
       "pronunciationEntries",
       "narrationSettings",
       "spokenPlaces",
+      "voices",
     ]);
+  });
+
+  it("validates strict Custom Voice sync records with provenance, playback engine, audio hash, and tombstones", () => {
+    expect(SyncCustomVoiceRecordSchema.parse(baseVoice)).toEqual(baseVoice);
+    const { description: _description, ...voiceWithoutDescription } = baseVoice;
+    expect(SyncCustomVoiceRecordSchema.parse(voiceWithoutDescription)).toEqual(
+      voiceWithoutDescription,
+    );
+    expect(
+      SyncCustomVoiceRecordSchema.parse({
+        ...baseVoice,
+        createdWith: null,
+        source: "cloned",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+        deletedAt: "2026-12-18T10:00:00.000Z",
+        deviceId: "device-remote",
+      }),
+    ).toMatchObject({
+      createdWith: null,
+      source: "cloned",
+      playbackEngine: "qwen3-tts-base",
+      deletedAt: "2026-12-18T10:00:00.000Z",
+    });
+    for (const invalid of [
+      { ...baseVoice, id: "../bad" },
+      { ...baseVoice, name: "" },
+      { ...baseVoice, name: "   " },
+      { ...baseVoice, language: " \t " },
+      { ...baseVoice, audioSha256: "not-a-sha" },
+      { ...baseVoice, createdWith: { providerId: "qwen3-tts-base" } },
+      { ...baseVoice, createdWith: undefined },
+      { ...baseVoice, playbackEngine: "kokoro-tts" },
+      { ...baseVoice, playbackEngine: undefined },
+      { ...baseVoice, createdAt: "not-a-timestamp" },
+      { ...baseVoice, deletedAt: undefined },
+      { ...baseVoice, extra: true },
+    ]) {
+      expect(SyncCustomVoiceRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+
+    expect(
+      SyncCustomVoiceRecordSchema.parse({
+        ...baseVoice,
+        name: "  Calm Clara  ",
+        language: " en ",
+        description: "  Warm studio voice  ",
+        refText: "  Good evening.  ",
+      }),
+    ).toEqual(baseVoice);
+    const blankOptionals = SyncCustomVoiceRecordSchema.parse({
+      ...baseVoice,
+      name: " Calm Clara ",
+      language: " en ",
+      description: "   ",
+      refText: "\t ",
+    });
+    expect(blankOptionals).toMatchObject({ name: "Calm Clara", language: "en" });
+    expect(blankOptionals.description).toBeUndefined();
+    expect(blankOptionals.refText).toBeUndefined();
+    expect(JSON.stringify(blankOptionals)).not.toContain("description");
+    expect(JSON.stringify(blankOptionals)).not.toContain("refText");
+
+    const records = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      voices: [baseVoice],
+    });
+    expect(records.voices).toEqual([baseVoice]);
+    expect(
+      SyncRecordsSchema.parse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      }).voices,
+    ).toEqual([]);
+  });
+
+  it("requires voices in format v6 snapshots while keeping v5 snapshots readable", () => {
+    const legacyRecords = {
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [],
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    };
+    const v5Snapshot = {
+      formatVersion: 5,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: legacyRecords,
+    };
+    expect(SyncSnapshotSchema.parse(v5Snapshot)).toEqual(v5Snapshot);
+    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(6);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v5Snapshot,
+        formatVersion: 6,
+      }).success,
+    ).toBe(false);
+    const v6Snapshot = {
+      formatVersion: 6,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: { ...legacyRecords, voices: [baseVoice] },
+    };
+    expect(SyncSnapshotSchema.parse(v6Snapshot)).toEqual(v6Snapshot);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v5Snapshot,
+        records: { ...legacyRecords, voices: [baseVoice] },
+      }).success,
+    ).toBe(false);
   });
 
   it("projects raw Highlight palette records with tombstones and caps without changing snapshot v1", () => {
@@ -745,7 +896,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 6 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 7 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(
@@ -951,15 +1102,15 @@ describe("Sync state, folder, and storage settings contracts", () => {
     );
   });
 
-  it("validates read-only Remote Books results and error reasons", () => {
+  it("validates read-only Cloud Summary results and error reasons", () => {
     expect(
-      RemoteBooksResultSchema.parse({
-        status: "listed",
-        books: [{ title: "Middlemarch", author: "George Eliot" }],
+      CloudSummaryResultSchema.parse({
+        status: "ready",
+        summary: { books: 2, voices: 1 },
       }),
     ).toEqual({
-      status: "listed",
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+      status: "ready",
+      summary: { books: 2, voices: 1 },
     });
     for (const reason of [
       "disconnected",
@@ -971,29 +1122,27 @@ describe("Sync state, folder, and storage settings contracts", () => {
       "corrupt",
       "error",
     ] as const) {
-      expect(RemoteBooksResultSchema.parse({ status: "error", reason })).toEqual({
+      expect(CloudSummaryResultSchema.parse({ status: "error", reason })).toEqual({
         status: "error",
         reason,
       });
     }
-    expect(
-      RemoteBooksResultSchema.safeParse({
-        status: "listed",
-        books: [{ title: "", author: "George Eliot" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      RemoteBooksResultSchema.safeParse({
-        status: "listed",
-        books: [
-          {
-            title: "Middlemarch",
-            author: "George Eliot",
-            path: "Tranquility/devices/device-a.json",
-          },
-        ],
-      }).success,
-    ).toBe(false);
+    for (const invalid of [
+      { status: "ready", summary: { books: -1, voices: 0 } },
+      { status: "ready", summary: { books: 1.5, voices: 0 } },
+      { status: "ready", summary: { books: 1 } },
+      {
+        status: "ready",
+        summary: { books: 1, voices: 0, blobs: 3 },
+      },
+      {
+        status: "ready",
+        summary: { books: 1, voices: 0 },
+        devices: ["device-a"],
+      },
+    ]) {
+      expect(CloudSummaryResultSchema.safeParse(invalid).success).toBe(false);
+    }
   });
 
   it("recognizes connected iCloud Drive folder paths by the CloudDocs container", () => {
@@ -1020,7 +1169,7 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
     expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
     expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
-    expect(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS).toBe("tranquility:sync:list-remote-books");
+    expect(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY).toBe("tranquility:sync:get-cloud-summary");
     expect(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS).toBe("tranquility:sync:open-icloud-settings");
   });
 });
