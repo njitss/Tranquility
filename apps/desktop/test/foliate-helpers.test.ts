@@ -1,4 +1,4 @@
-import { resolveReaderTheme, tokens } from "@tranquility/design-system";
+import { resolveReaderTheme } from "@tranquility/design-system";
 import type { HighlightPaletteEntry, ReaderFormatting } from "@tranquility/shared";
 import {
   DEFAULT_READER_FORMATTING,
@@ -70,20 +70,29 @@ describe("foliate-helpers", () => {
     expect(standardAttrs.maxInlineSize).toMatch(/px$/);
   });
 
-  it("dims EPUB content images only in dark mode when Dim images in Dark mode is enabled", () => {
-    const checked = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true };
-    const unchecked = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: false };
+  it("dims EPUB content images only in dark mode by the persisted percentage", () => {
+    const defaultDimming = DEFAULT_READER_FORMATTING;
+    const halfDimming = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 50 };
+    const fullDimming = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 100 };
+    const undimmed = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 0 };
 
-    const darkCss = buildFoliateStyles(checked, "dark");
+    expect(defaultDimming.dimImagesInDarkMode).toBe(30);
+    const darkCss = buildFoliateStyles(defaultDimming, "dark");
     expect(darkCss).toContain("img, svg image {");
-    expect(darkCss).toContain(
-      `filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;`,
+    expect(darkCss).toContain("filter: brightness(0.7) !important;");
+
+    expect(buildFoliateStyles(halfDimming, "dark")).toContain(
+      "filter: brightness(0.5) !important;",
     );
+    expect(buildFoliateStyles(fullDimming, "dark")).toContain("filter: brightness(0) !important;");
+    expect(buildFoliateStyles(undimmed, "dark")).not.toContain("img, svg image {");
+    expect(buildFoliateStyles(defaultDimming, "light")).not.toContain("filter: brightness");
 
-    expect(buildFoliateStyles(unchecked, "dark")).not.toContain("filter: brightness");
-    expect(buildFoliateStyles(checked, "light")).not.toContain("filter: brightness");
-
-    const warmFormatting = { ...checked, surfaceTheme: "warm" as const, matchSystemTheme: false };
+    const warmFormatting = {
+      ...halfDimming,
+      surfaceTheme: "warm" as const,
+      matchSystemTheme: false,
+    };
     const warmTheme = resolveReaderTheme({ formatting: warmFormatting });
     expect(warmTheme.scheme).toBe("light");
     expect(buildFoliateStyles(warmFormatting, warmTheme.scheme)).not.toContain(

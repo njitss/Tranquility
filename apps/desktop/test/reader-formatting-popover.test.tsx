@@ -51,9 +51,9 @@ describe("ReaderFormattingPopover", () => {
     expect(await screen.findByRole("dialog", { name: /Table of Contents/i })).toBeInTheDocument();
   });
 
-  it("omits a duplicate Dim images in Dark mode control from the popover and restores it on Reset to Defaults", async () => {
+  it("omits a duplicate Dim images in Dark mode slider from the popover and restores 30% on Reset to Defaults", async () => {
     const repository = createTestLibraryRepository();
-    await repository.updateReaderFormatting({ dimImagesInDarkMode: false });
+    await repository.updateReaderFormatting({ dimImagesInDarkMode: 0 });
 
     render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
@@ -63,13 +63,16 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
     expect(
+      within(dialog).queryByRole("slider", { name: "Dim images in Dark mode" }),
+    ).not.toBeInTheDocument();
+    expect(
       within(dialog).queryByRole("checkbox", { name: "Dim images in Dark mode" }),
     ).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Dim images in Dark mode")).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: /Reset to Defaults/i }));
     await vi.waitFor(async () => {
-      expect((await repository.getReaderFormatting()).dimImagesInDarkMode).toBe(true);
+      expect((await repository.getReaderFormatting()).dimImagesInDarkMode).toBe(30);
     });
   });
 

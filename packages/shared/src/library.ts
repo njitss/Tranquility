@@ -16,6 +16,7 @@ import {
   UpdateHighlightPaletteEntryInputSchema,
   createDefaultHighlightPaletteEntries,
 } from "./highlight-palette.js";
+import { ImageDimmingPercentSchema } from "./image-dimming.js";
 import {
   SEED_BOOKMARKS,
   SEED_BOOKS,
@@ -165,7 +166,7 @@ export const ReaderFormattingSchema = z.object({
   matchSystemTheme: z.boolean().default(true),
   alignment: ReaderAlignmentSchema.default("left"),
   zenMode: z.boolean().default(false),
-  dimImagesInDarkMode: z.boolean().default(true),
+  dimImagesInDarkMode: ImageDimmingPercentSchema,
 });
 export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
 

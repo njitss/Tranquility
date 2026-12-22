@@ -3,7 +3,6 @@ import {
   BookOpenText,
   Brush,
   Card,
-  Checkbox,
   Contrast,
   Icon,
   IconButton,
@@ -12,6 +11,7 @@ import {
   SectionHeader,
   SegmentedControl,
   Select,
+  Slider,
 } from "@tranquility/design-system";
 import {
   type AppSettings,
@@ -656,19 +656,6 @@ export function AppearanceSection({
                   </div>
                 </div>
 
-                <div className="flex items-center">
-                  <Checkbox
-                    id="app-cover-dimming"
-                    label="Dim book covers in Dark mode"
-                    checked={settings.appearance.dimBookCoversInDarkMode}
-                    onChange={(event) =>
-                      updateSettingsFireAndForget({
-                        appearance: { dimBookCoversInDarkMode: event.target.checked },
-                      })
-                    }
-                  />
-                </div>
-
                 {showAppThemeEditor ? (
                   <div data-testid="app-custom-theme-controls" className="flex flex-col gap-2">
                     <div
@@ -803,6 +790,22 @@ export function AppearanceSection({
                     )}
                   </div>
                 ) : null}
+
+                <Slider
+                  id="app-cover-dimming"
+                  label="Dim book covers in Dark mode"
+                  aria-label="Dim book covers in Dark mode"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={settings.appearance.dimBookCoversInDarkMode}
+                  displayValue={`${settings.appearance.dimBookCoversInDarkMode}%`}
+                  onChange={(event) =>
+                    updateSettingsFireAndForget({
+                      appearance: { dimBookCoversInDarkMode: Number(event.target.value) },
+                    })
+                  }
+                />
               </div>
             </div>
           ) : null}
@@ -1030,18 +1033,21 @@ export function AppearanceSection({
                       )}
                     </>
                   ) : null}
-                  <div className="flex items-center justify-between gap-3">
-                    <Checkbox
-                      id="reader-dim-images-dark-mode"
-                      label="Dim images in Dark mode"
-                      checked={readerFormatting.dimImagesInDarkMode}
-                      onChange={(event) =>
-                        updateReaderFormattingFireAndForget({
-                          dimImagesInDarkMode: event.target.checked,
-                        })
-                      }
-                    />
-                  </div>
+                  <Slider
+                    id="reader-dim-images-dark-mode"
+                    label="Dim images in Dark mode"
+                    aria-label="Dim images in Dark mode"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={readerFormatting.dimImagesInDarkMode}
+                    displayValue={`${readerFormatting.dimImagesInDarkMode}%`}
+                    onChange={(event) =>
+                      updateReaderFormattingFireAndForget({
+                        dimImagesInDarkMode: Number(event.target.value),
+                      })
+                    }
+                  />
                 </div>
               ) : null}
             </div>

@@ -10,6 +10,7 @@ import {
   type ReaderFontFamily,
   type ReaderFormatting,
   createDefaultHighlightPaletteEntries,
+  getImageDimmingBrightnessFactor,
   resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
 
@@ -127,9 +128,9 @@ export function buildFoliateStyles(
     ? ""
     : `font-family: ${FONT_FAMILY_MAP[formatting.fontFamily]} !important;`;
   const imageDimRule =
-    isDark && formatting.dimImagesInDarkMode
+    isDark && formatting.dimImagesInDarkMode > 0
       ? `img, svg image {
-      filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;
+      filter: brightness(${getImageDimmingBrightnessFactor(formatting.dimImagesInDarkMode)}) !important;
     }`
       : "";
 

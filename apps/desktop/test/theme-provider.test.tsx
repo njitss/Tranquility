@@ -27,7 +27,7 @@ function settingsWithTheme(theme: AppSettings["general"]["theme"]): AppSettings 
 
 function DimmingProbe() {
   const { dimBookCoversInDarkMode } = useAppTheme();
-  return <output data-testid="dimming-probe">{String(dimBookCoversInDarkMode)}</output>;
+  return <output data-testid="dimming-probe">{dimBookCoversInDarkMode}</output>;
 }
 
 describe("ThemeProvider", () => {
@@ -61,19 +61,24 @@ describe("ThemeProvider", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
-  it("exposes the dark-mode cover dimming preference, defaulting to enabled", () => {
-    const enabled = settingsWithTheme("dark");
+  it("exposes the dark-mode cover dimming percentage, defaulting to 30%", () => {
+    const defaults = settingsWithTheme("dark");
     const { rerender } = render(
-      <ThemeProvider settings={enabled}>{() => <DimmingProbe />}</ThemeProvider>,
+      <ThemeProvider settings={defaults}>{() => <DimmingProbe />}</ThemeProvider>,
     );
-    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("true");
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("30");
 
-    const disabled = structuredClone(enabled);
-    disabled.appearance.dimBookCoversInDarkMode = false;
-    rerender(<ThemeProvider settings={disabled}>{() => <DimmingProbe />}</ThemeProvider>);
-    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("false");
+    const custom = structuredClone(defaults);
+    custom.appearance.dimBookCoversInDarkMode = 65;
+    rerender(<ThemeProvider settings={custom}>{() => <DimmingProbe />}</ThemeProvider>);
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("65");
+
+    const undimmed = structuredClone(defaults);
+    undimmed.appearance.dimBookCoversInDarkMode = 0;
+    rerender(<ThemeProvider settings={undimmed}>{() => <DimmingProbe />}</ThemeProvider>);
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("0");
 
     rerender(<ThemeProvider settings={null}>{() => <DimmingProbe />}</ThemeProvider>);
-    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("true");
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("30");
   });
 });

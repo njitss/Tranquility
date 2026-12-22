@@ -5,14 +5,18 @@ import {
   useSystemPrefersDark,
   useThemeOverrides,
 } from "@tranquility/design-system";
-import { type AppSettings, type AppTheme } from "@tranquility/shared";
+import {
+  type AppSettings,
+  type AppTheme,
+  DEFAULT_IMAGE_DIMMING_PERCENT,
+} from "@tranquility/shared";
 import { type ReactNode, createContext, useContext, useMemo } from "react";
 
 export interface AppThemeContextValue {
   currentTheme: AppTheme;
   systemPrefersDark: boolean;
   resolvedAppTheme: ResolvedAppTheme;
-  dimBookCoversInDarkMode: boolean;
+  dimBookCoversInDarkMode: number;
 }
 
 const AppThemeContext = createContext<AppThemeContextValue | null>(null);
@@ -53,7 +57,8 @@ export function ThemeProvider({ settings, children }: ThemeProviderProps) {
   useSyncTheme(resolvedAppTheme.dataTheme);
   useThemeOverrides(resolvedAppTheme.overrides);
 
-  const dimBookCoversInDarkMode = settings?.appearance.dimBookCoversInDarkMode ?? true;
+  const dimBookCoversInDarkMode =
+    settings?.appearance.dimBookCoversInDarkMode ?? DEFAULT_IMAGE_DIMMING_PERCENT;
   const contextValue = useMemo<AppThemeContextValue>(
     () => ({
       currentTheme,

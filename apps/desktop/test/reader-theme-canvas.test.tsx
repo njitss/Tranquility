@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { render, screen, waitFor } from "@testing-library/react";
-import { tokens } from "@tranquility/design-system";
 import { DEFAULT_READER_FORMATTING, type ReaderFormatting } from "@tranquility/shared";
 import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +19,8 @@ import {
 } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
-const DARK_IMAGE_DIM_FILTER_RULE = `filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;`;
+const DARK_IMAGE_DIM_FILTER_RULE = "filter: brightness(0.7) !important;";
+const DARK_IMAGE_DIM_FILTER_RULE_HALF = "filter: brightness(0.5) !important;";
 
 const transientAddCalls: Array<{
   key: string;
@@ -181,7 +181,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
     expect(view.styles.some((css) => css.includes("background: #e8dfcf !important;"))).toBe(true);
   });
 
-  it("applies the shared image dimming rule to renderer styles only in dark mode when checked", async () => {
+  it("applies the shared image dimming rule to renderer styles only in dark mode above 0%", async () => {
     const ref = createRef<FoliateReaderHandle>();
     const renderCanvas = (formatting: ReaderFormatting, resolvedTheme: "light" | "dark") =>
       createElement(FoliateReaderCanvas, {
@@ -199,9 +199,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
         onSelectHighlight: () => {},
       });
 
-    const { rerender } = render(
-      renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true }, "dark"),
-    );
+    const { rerender } = render(renderCanvas(DEFAULT_READER_FORMATTING, "dark"));
     const view = await waitFor(() => {
       const element = document.querySelector("foliate-view") as FakeFoliateView | null;
       expect(element?.initCalled).toBe(true);
@@ -213,12 +211,22 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
       expect(css).toContain(DARK_IMAGE_DIM_FILTER_RULE);
     });
 
-    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: false }, "dark"));
+    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 50 }, "dark"));
+    await waitFor(() => {
+      expect(view.styles.at(-1) ?? "").toContain(DARK_IMAGE_DIM_FILTER_RULE_HALF);
+    });
+
+    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 100 }, "dark"));
+    await waitFor(() => {
+      expect(view.styles.at(-1) ?? "").toContain("filter: brightness(0) !important;");
+    });
+
+    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: 0 }, "dark"));
     await waitFor(() => {
       expect(view.styles.at(-1) ?? "").not.toContain("filter: brightness");
     });
 
-    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true }, "light"));
+    rerender(renderCanvas(DEFAULT_READER_FORMATTING, "light"));
     await waitFor(() => {
       expect(view.styles.at(-1) ?? "").not.toContain("filter: brightness");
     });
@@ -240,7 +248,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
       surfaceTheme: "obsidian",
       matchSystemTheme: false,
       brightness: 80,
-      dimImagesInDarkMode: true,
+      dimImagesInDarkMode: 50,
     });
 
     render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -254,7 +262,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
       return element as FakeFoliateView;
     });
     await waitFor(() => {
-      expect(view.styles.at(-1) ?? "").toContain(DARK_IMAGE_DIM_FILTER_RULE);
+      expect(view.styles.at(-1) ?? "").toContain(DARK_IMAGE_DIM_FILTER_RULE_HALF);
     });
   });
 

@@ -6,25 +6,36 @@ import { createCustomTheme, renderSettings } from "./helpers/appearance-settings
 
 const COVER_DIMMING_LABEL = "Dim book covers in Dark mode";
 
+function isAfter(node: Node, reference: Node): boolean {
+  return Boolean(reference.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
 describe("appearance settings cover dimming", () => {
-  it("shows the checkbox checked by default and persists toggles through partial appearance updates", () => {
+  it("shows a 30% slider by default and persists numeric percentage changes", () => {
     const { onUpdateSettings } = renderSettings(structuredClone(DEFAULT_APP_SETTINGS));
 
-    const checkbox = screen.getByRole("checkbox", { name: COVER_DIMMING_LABEL });
-    expect(checkbox).toBeVisible();
-    expect(checkbox).toBeChecked();
+    const slider = screen.getByRole("slider", { name: COVER_DIMMING_LABEL });
+    expect(slider).toBeVisible();
+    expect(slider).toHaveAttribute("type", "range");
+    expect(slider).toHaveAttribute("min", "0");
+    expect(slider).toHaveAttribute("max", "100");
+    expect(slider).toHaveAttribute("step", "5");
+    expect(slider).toHaveValue("30");
+    expect(screen.getByText("30%")).toBeVisible();
 
-    fireEvent.click(checkbox);
+    fireEvent.change(slider, { target: { value: "55" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
-      appearance: { dimBookCoversInDarkMode: false },
+      appearance: { dimBookCoversInDarkMode: 55 },
     });
-    expect(checkbox).not.toBeChecked();
+    expect(slider).toHaveValue("55");
+    expect(screen.getByText("55%")).toBeVisible();
 
-    fireEvent.click(checkbox);
+    fireEvent.change(slider, { target: { value: "0" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
-      appearance: { dimBookCoversInDarkMode: true },
+      appearance: { dimBookCoversInDarkMode: 0 },
     });
-    expect(checkbox).toBeChecked();
+    expect(slider).toHaveValue("0");
+    expect(screen.getByText("0%")).toBeVisible();
   });
 
   it.each([
@@ -72,30 +83,59 @@ describe("appearance settings cover dimming", () => {
         };
       },
     ],
-  ])("keeps the checkbox visible and usable in %s", (_state, configure) => {
+  ])("keeps the slider visible and usable in %s", (_state, configure) => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     configure(settings);
     const { onUpdateSettings } = renderSettings(settings);
 
-    const checkbox = screen.getByRole("checkbox", { name: COVER_DIMMING_LABEL });
-    expect(checkbox).toBeVisible();
-    expect(checkbox).toBeChecked();
+    const slider = screen.getByRole("slider", { name: COVER_DIMMING_LABEL });
+    expect(slider).toBeVisible();
+    expect(slider).toHaveValue("30");
 
-    fireEvent.click(checkbox);
+    fireEvent.change(slider, { target: { value: "45" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
-      appearance: { dimBookCoversInDarkMode: false },
+      appearance: { dimBookCoversInDarkMode: 45 },
     });
-    expect(checkbox).not.toBeChecked();
+    expect(slider).toHaveValue("45");
   });
 
-  it("reveals the checkbox when searching for cover dimming terms", () => {
+  it("places the slider at the bottom of App Appearance after mode and theme controls", () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const theme = createCustomTheme("theme-app-1", "Cozy Evening", { baseMode: "dark" });
+    settings.appearance.appTheme = {
+      activeCustomThemeId: theme.id,
+      selectionMode: "single",
+      customThemes: [theme],
+    };
+    renderSettings(settings);
+
+    const slider = screen.getByRole("slider", { name: COVER_DIMMING_LABEL });
+    const modeRow = screen.getByTestId("app-appearance-row");
+    const themeModeRow = screen.getByTestId("app-custom-theme-mode-row");
+    const presetRow = screen.getByTestId("app-custom-preset-row");
+
+    expect(isAfter(slider, modeRow)).toBe(true);
+    expect(isAfter(slider, themeModeRow)).toBe(true);
+    expect(isAfter(slider, presetRow)).toBe(true);
+  });
+
+  it("places the slider after the mode row when no custom themes exist", () => {
+    renderSettings(structuredClone(DEFAULT_APP_SETTINGS));
+
+    const slider = screen.getByRole("slider", { name: COVER_DIMMING_LABEL });
+    const modeRow = screen.getByTestId("app-appearance-row");
+    expect(isAfter(slider, modeRow)).toBe(true);
+    expect(screen.queryByTestId("app-custom-theme-controls")).not.toBeInTheDocument();
+  });
+
+  it("reveals the slider when searching for cover dimming terms", () => {
     renderSettings(structuredClone(DEFAULT_APP_SETTINGS));
     const search = screen.getByLabelText("Search settings");
 
     fireEvent.change(search, { target: { value: "book covers" } });
-    expect(screen.getByRole("checkbox", { name: COVER_DIMMING_LABEL })).toBeVisible();
+    expect(screen.getByRole("slider", { name: COVER_DIMMING_LABEL })).toBeVisible();
 
     fireEvent.change(search, { target: { value: "Dim book covers in Dark mode" } });
-    expect(screen.getByRole("checkbox", { name: COVER_DIMMING_LABEL })).toBeVisible();
+    expect(screen.getByRole("slider", { name: COVER_DIMMING_LABEL })).toBeVisible();
   });
 });

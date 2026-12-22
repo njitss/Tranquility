@@ -75,15 +75,24 @@ describe("shared appearance schemas", () => {
     expect(DEFAULT_APPEARANCE_SETTINGS).toEqual({
       appTheme: { activeCustomThemeId: null, customThemes: [] },
       readerTheme: { activeCustomThemeId: null, customThemes: [] },
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
 
     const legacy = AppSettingsSchema.parse({ general: { theme: "dark" } });
     expect(legacy.general.theme).toBe("dark");
     expect(legacy.appearance).toEqual(DEFAULT_APPEARANCE_SETTINGS);
     expect(
+      AppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: 55 }).dimBookCoversInDarkMode,
+    ).toBe(55);
+    expect(
+      AppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: true }).dimBookCoversInDarkMode,
+    ).toBe(30);
+    expect(
       AppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: false }).dimBookCoversInDarkMode,
-    ).toBe(false);
+    ).toBe(0);
+    expect(AppearanceSettingsSchema.safeParse({ dimBookCoversInDarkMode: 101 }).success).toBe(
+      false,
+    );
 
     const parsed = AppearanceSettingsSchema.parse({
       appTheme: {
@@ -502,12 +511,21 @@ describe("shared appearance schemas", () => {
         appTheme: { activeCustomThemeId: null, customThemes: [] },
       }),
     ).toEqual({ appTheme: { activeCustomThemeId: null, customThemes: [] } });
-    expect(PartialAppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: false })).toEqual({
-      dimBookCoversInDarkMode: false,
+    expect(PartialAppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: 0 })).toEqual({
+      dimBookCoversInDarkMode: 0,
+    });
+    expect(PartialAppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: 65 })).toEqual({
+      dimBookCoversInDarkMode: 65,
     });
     expect(
       PartialAppearanceSettingsSchema.safeParse({ dimBookCoversInDarkMode: "yes" }).success,
     ).toBe(false);
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({ dimBookCoversInDarkMode: 101 }).success,
+    ).toBe(false);
+    expect(PartialAppearanceSettingsSchema.safeParse({ dimBookCoversInDarkMode: -1 }).success).toBe(
+      false,
+    );
   });
 
   it("defaults, preserves, and repairs the dark-mode cover dimming preference", () => {
@@ -518,29 +536,50 @@ describe("shared appearance schemas", () => {
 
     const missing = repairAppearanceSettings(validThemes);
     expect(missing.repaired).toBe(false);
-    expect(missing.appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(missing.appearance.dimBookCoversInDarkMode).toBe(30);
 
-    const disabled = repairAppearanceSettings({
+    const custom = repairAppearanceSettings({
+      ...validThemes,
+      dimBookCoversInDarkMode: 55,
+    });
+    expect(custom.repaired).toBe(false);
+    expect(custom.appearance.dimBookCoversInDarkMode).toBe(55);
+
+    const legacyEnabled = repairAppearanceSettings({
+      ...validThemes,
+      dimBookCoversInDarkMode: true,
+    });
+    expect(legacyEnabled.repaired).toBe(false);
+    expect(legacyEnabled.appearance.dimBookCoversInDarkMode).toBe(30);
+
+    const legacyDisabled = repairAppearanceSettings({
       ...validThemes,
       dimBookCoversInDarkMode: false,
     });
-    expect(disabled.repaired).toBe(false);
-    expect(disabled.appearance.dimBookCoversInDarkMode).toBe(false);
+    expect(legacyDisabled.repaired).toBe(false);
+    expect(legacyDisabled.appearance.dimBookCoversInDarkMode).toBe(0);
 
     const malformed = repairAppearanceSettings({
       ...validThemes,
       dimBookCoversInDarkMode: "no",
     });
     expect(malformed.repaired).toBe(true);
-    expect(malformed.appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(malformed.appearance.dimBookCoversInDarkMode).toBe(30);
     expect(malformed.appearance.appTheme).toEqual(validThemes.appTheme);
+
+    const outOfRange = repairAppearanceSettings({
+      ...validThemes,
+      dimBookCoversInDarkMode: 101,
+    });
+    expect(outOfRange.repaired).toBe(true);
+    expect(outOfRange.appearance.dimBookCoversInDarkMode).toBe(30);
 
     const unknownKey = repairAppearanceSettings({
       ...validThemes,
       unexpectedSetting: true,
     });
     expect(unknownKey.repaired).toBe(true);
-    expect(unknownKey.appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(unknownKey.appearance.dimBookCoversInDarkMode).toBe(30);
   });
 
   it("generates stable prefixed local custom theme IDs", () => {
