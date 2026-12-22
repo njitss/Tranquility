@@ -165,6 +165,7 @@ export const ReaderFormattingSchema = z.object({
   matchSystemTheme: z.boolean().default(true),
   alignment: ReaderAlignmentSchema.default("left"),
   zenMode: z.boolean().default(false),
+  dimImagesInDarkMode: z.boolean().default(true),
 });
 export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
 

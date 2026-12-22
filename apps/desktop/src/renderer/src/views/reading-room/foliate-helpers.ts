@@ -126,6 +126,12 @@ export function buildFoliateStyles(
   const fontFamilyRule = formatting.publisherFont
     ? ""
     : `font-family: ${FONT_FAMILY_MAP[formatting.fontFamily]} !important;`;
+  const imageDimRule =
+    isDark && formatting.dimImagesInDarkMode
+      ? `img, svg image {
+      filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;
+    }`
+      : "";
 
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
@@ -158,6 +164,7 @@ export function buildFoliateStyles(
     p {
       margin-bottom: ${formatting.paragraphSpacingPx}px !important;
     }
+    ${imageDimRule}
   `;
 }
 

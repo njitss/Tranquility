@@ -97,6 +97,10 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Reader Formatting",
   "Reader",
   "EPUB",
+  "EPUB images",
+  "Dim images in Dark mode",
+  "dim images",
+  "image dimming",
   "preset",
   "role",
   "page background",
@@ -1026,6 +1030,21 @@ export function AppearanceSection({
                       )}
                     </>
                   ) : null}
+                  <div
+                    data-testid="reader-dim-images-row"
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <Checkbox
+                      id="reader-dim-images-dark-mode"
+                      label="Dim images in Dark mode"
+                      checked={readerFormatting.dimImagesInDarkMode}
+                      onChange={(event) =>
+                        updateReaderFormattingFireAndForget({
+                          dimImagesInDarkMode: event.target.checked,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               ) : null}
             </div>
