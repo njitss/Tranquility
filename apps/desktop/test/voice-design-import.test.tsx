@@ -270,7 +270,7 @@ describe("VoiceDesignView Custom Voice import", () => {
 
     renderVoiceDesign(bridge);
     await screen.findByRole("button", { name: "Import Voice" });
-    const toggle = screen.getByRole("button", { name: "SAVED VOICES" });
+    const toggle = screen.getByRole("button", { name: "Saved Voices" });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
 

@@ -609,7 +609,6 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
         onSelectVoice={setSelectedVoice}
-        onExportVoice={(voice) => void handleExportVoice(voice)}
         onImportVoice={() => void handleImportVoices()}
         importing={importingVoices}
         feedback={voiceFeedback}
@@ -684,6 +683,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         onActivate={async (voice) => {
           await activateCustomVoice(voice);
         }}
+        onExport={(voice) => void handleExportVoice(voice)}
         onUpdate={async (patch) => {
           if (!bridge?.updateCustomVoice) {
             throw new Error("Custom Voice update bridge is unavailable.");
