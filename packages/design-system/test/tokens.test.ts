@@ -161,6 +161,15 @@ describe("@tranquility/design-system tokens", () => {
     }
   });
 
+  it("exposes the shared dark-mode image dim brightness token and generated CSS variable", () => {
+    expect(tokens.layout.image["dark-dim-brightness"]).toBe(0.7);
+    const primitivesCss = readFileSync(
+      resolve(pkgRoot, "src/styles/generated/primitives.css"),
+      "utf-8",
+    );
+    expect(primitivesCss).toContain("--tq-layout-image-dark-dim-brightness: 0.7;");
+  });
+
   it("removes fixed highlight-* semantic tokens and generated Tailwind utilities", () => {
     const removedKeys = [
       "highlight-sage",
