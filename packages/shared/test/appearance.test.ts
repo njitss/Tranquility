@@ -75,11 +75,15 @@ describe("shared appearance schemas", () => {
     expect(DEFAULT_APPEARANCE_SETTINGS).toEqual({
       appTheme: { activeCustomThemeId: null, customThemes: [] },
       readerTheme: { activeCustomThemeId: null, customThemes: [] },
+      dimBookCoversInDarkMode: true,
     });
 
     const legacy = AppSettingsSchema.parse({ general: { theme: "dark" } });
     expect(legacy.general.theme).toBe("dark");
     expect(legacy.appearance).toEqual(DEFAULT_APPEARANCE_SETTINGS);
+    expect(
+      AppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: false }).dimBookCoversInDarkMode,
+    ).toBe(false);
 
     const parsed = AppearanceSettingsSchema.parse({
       appTheme: {
@@ -498,6 +502,45 @@ describe("shared appearance schemas", () => {
         appTheme: { activeCustomThemeId: null, customThemes: [] },
       }),
     ).toEqual({ appTheme: { activeCustomThemeId: null, customThemes: [] } });
+    expect(PartialAppearanceSettingsSchema.parse({ dimBookCoversInDarkMode: false })).toEqual({
+      dimBookCoversInDarkMode: false,
+    });
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({ dimBookCoversInDarkMode: "yes" }).success,
+    ).toBe(false);
+  });
+
+  it("defaults, preserves, and repairs the dark-mode cover dimming preference", () => {
+    const validThemes = {
+      appTheme: { activeCustomThemeId: null, customThemes: [] },
+      readerTheme: { activeCustomThemeId: null, customThemes: [] },
+    };
+
+    const missing = repairAppearanceSettings(validThemes);
+    expect(missing.repaired).toBe(false);
+    expect(missing.appearance.dimBookCoversInDarkMode).toBe(true);
+
+    const disabled = repairAppearanceSettings({
+      ...validThemes,
+      dimBookCoversInDarkMode: false,
+    });
+    expect(disabled.repaired).toBe(false);
+    expect(disabled.appearance.dimBookCoversInDarkMode).toBe(false);
+
+    const malformed = repairAppearanceSettings({
+      ...validThemes,
+      dimBookCoversInDarkMode: "no",
+    });
+    expect(malformed.repaired).toBe(true);
+    expect(malformed.appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(malformed.appearance.appTheme).toEqual(validThemes.appTheme);
+
+    const unknownKey = repairAppearanceSettings({
+      ...validThemes,
+      unexpectedSetting: true,
+    });
+    expect(unknownKey.repaired).toBe(true);
+    expect(unknownKey.appearance.dimBookCoversInDarkMode).toBe(true);
   });
 
   it("generates stable prefixed local custom theme IDs", () => {

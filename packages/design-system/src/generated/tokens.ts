@@ -491,6 +491,9 @@ export const tokens = {
       "md": "1.125rem",
       "lg": "1.25rem",
       "xl": "1.5rem"
+    },
+    "image": {
+      "dark-dim-brightness": 0.7
     }
   },
   "voiceOrb": {

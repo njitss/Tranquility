@@ -179,6 +179,7 @@ export const AppearanceSettingsSchema = z
   .object({
     appTheme: AppThemeLibrarySchema.default({}),
     readerTheme: ReaderThemeLibrarySchema.default({}),
+    dimBookCoversInDarkMode: z.boolean().default(true),
   })
   .strict()
   .default({});
@@ -191,6 +192,7 @@ export const PartialAppearanceSettingsSchema = z
   .object({
     appTheme: CompleteAppThemeLibrarySchema.optional(),
     readerTheme: CompleteReaderThemeLibrarySchema.optional(),
+    dimBookCoversInDarkMode: z.boolean().optional(),
   })
   .strict()
   .transform(stripUndefined);
@@ -323,6 +325,7 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
   const defaults = (): AppearanceSettings => ({
     appTheme: createDefaultAppThemeLibrary(),
     readerTheme: createDefaultReaderThemeLibrary(),
+    dimBookCoversInDarkMode: true,
   });
 
   if (raw === undefined) {
@@ -334,9 +337,19 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
 
   const rawRecord = raw as Record<string, unknown>;
   const hasUnknownKeys = Object.keys(rawRecord).some(
-    (key) => key !== "appTheme" && key !== "readerTheme",
+    (key) => key !== "appTheme" && key !== "readerTheme" && key !== "dimBookCoversInDarkMode",
   );
   let repaired = hasUnknownKeys;
+
+  const rawDimBookCovers = rawRecord.dimBookCoversInDarkMode;
+  let dimBookCoversInDarkMode = true;
+  if (rawDimBookCovers !== undefined) {
+    if (typeof rawDimBookCovers === "boolean") {
+      dimBookCoversInDarkMode = rawDimBookCovers;
+    } else {
+      repaired = true;
+    }
+  }
 
   const repairKind = <T extends AppThemeLibrary | ReaderThemeLibrary>(
     value: unknown,
@@ -407,7 +420,7 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
   );
 
   return {
-    appearance: { appTheme, readerTheme },
+    appearance: { appTheme, readerTheme, dimBookCoversInDarkMode },
     repaired,
   };
 }

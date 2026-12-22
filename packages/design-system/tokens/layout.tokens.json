@@ -396,6 +396,12 @@
       "xl": {
         "$value": "1.5rem"
       }
+    },
+    "image": {
+      "dark-dim-brightness": {
+        "$type": "number",
+        "$value": 0.7
+      }
     }
   }
 }

@@ -184,6 +184,7 @@
   --tq-layout-icon-md: 1.125rem;
   --tq-layout-icon-lg: 1.25rem;
   --tq-layout-icon-xl: 1.5rem;
+  --tq-layout-image-dark-dim-brightness: 0.7;
 
   /* Damped Motion Timings */
   --tq-duration-state-change: 120ms;

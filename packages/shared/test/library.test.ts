@@ -131,6 +131,7 @@ describe("Library domain schemas", () => {
       matchSystemTheme: true,
       alignment: "left",
       zenMode: false,
+      dimImagesInDarkMode: true,
     });
 
     const updated = await repo.updateReaderFormatting({
@@ -150,16 +151,26 @@ describe("Library domain schemas", () => {
       matchSystemTheme: true,
       alignment: "center",
       zenMode: true,
+      dimImagesInDarkMode: false,
     });
     expect(updated.surfaceTheme).toBe("obsidian");
     expect(updated.showPageNumbers).toBe(false);
     expect(updated.alignment).toBe("center");
     expect(updated.zenMode).toBe(true);
+    expect(updated.dimImagesInDarkMode).toBe(false);
     expect(await repo.getReaderFormatting()).toEqual(updated);
+
+    const partial = await repo.updateReaderFormatting({ fontSizePx: 24 });
+    expect(partial.fontSizePx).toBe(24);
+    expect(partial.dimImagesInDarkMode).toBe(false);
 
     await expect(repo.updateReaderFormatting({ brightness: 25 })).rejects.toThrow();
     await expect(repo.updateReaderFormatting({ alignment: "justify" as never })).rejects.toThrow();
+    await expect(
+      repo.updateReaderFormatting({ dimImagesInDarkMode: "yes" as never }),
+    ).rejects.toThrow();
     expect(() => ReaderFormattingSchema.parse({ lineHeight: 2.5 })).toThrow();
+    expect(ReaderFormattingSchema.safeParse({ dimImagesInDarkMode: "yes" }).success).toBe(false);
 
     // Legacy persisted formatting JSON without alignment/zenMode parses with defaults
     const legacy = ReaderFormattingSchema.parse({
@@ -180,9 +191,11 @@ describe("Library domain schemas", () => {
     });
     expect(legacy.alignment).toBe("left");
     expect(legacy.zenMode).toBe(false);
+    expect(legacy.dimImagesInDarkMode).toBe(true);
 
     const reset = await repo.resetReaderFormatting();
     expect(reset).toEqual(DEFAULT_READER_FORMATTING);
+    expect(reset.dimImagesInDarkMode).toBe(true);
     expect(await repo.getReaderFormatting()).toEqual(DEFAULT_READER_FORMATTING);
   });
 

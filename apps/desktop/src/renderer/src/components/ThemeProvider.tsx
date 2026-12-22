@@ -12,6 +12,7 @@ export interface AppThemeContextValue {
   currentTheme: AppTheme;
   systemPrefersDark: boolean;
   resolvedAppTheme: ResolvedAppTheme;
+  dimBookCoversInDarkMode: boolean;
 }
 
 const AppThemeContext = createContext<AppThemeContextValue | null>(null);
@@ -22,6 +23,10 @@ export function useAppTheme(): AppThemeContextValue {
     throw new Error("useAppTheme must be used within a ThemeProvider.");
   }
   return context;
+}
+
+export function useOptionalAppTheme(): AppThemeContextValue | null {
+  return useContext(AppThemeContext);
 }
 
 export interface ThemeProviderProps {
@@ -48,13 +53,15 @@ export function ThemeProvider({ settings, children }: ThemeProviderProps) {
   useSyncTheme(resolvedAppTheme.dataTheme);
   useThemeOverrides(resolvedAppTheme.overrides);
 
+  const dimBookCoversInDarkMode = settings?.appearance.dimBookCoversInDarkMode ?? true;
   const contextValue = useMemo<AppThemeContextValue>(
     () => ({
       currentTheme,
       systemPrefersDark,
       resolvedAppTheme,
+      dimBookCoversInDarkMode,
     }),
-    [currentTheme, systemPrefersDark, resolvedAppTheme],
+    [currentTheme, systemPrefersDark, resolvedAppTheme, dimBookCoversInDarkMode],
   );
 
   return (

@@ -293,6 +293,7 @@
   --spacing-layout-icon-md: var(--tq-layout-icon-md);
   --spacing-layout-icon-lg: var(--tq-layout-icon-lg);
   --spacing-layout-icon-xl: var(--tq-layout-icon-xl);
+  --spacing-layout-image-dark-dim-brightness: var(--tq-layout-image-dark-dim-brightness);
 
   /* Squircle & Pill Radii */
   --radius-sm: var(--tq-radius-sm);

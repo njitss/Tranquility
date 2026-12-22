@@ -3,6 +3,7 @@ import {
   BookOpenText,
   Brush,
   Card,
+  Checkbox,
   Contrast,
   Icon,
   IconButton,
@@ -58,6 +59,14 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "theme",
   "color",
   "contrast",
+  "Dim book covers in Dark mode",
+  "Dim book covers",
+  "book covers",
+  "book cover",
+  "cover",
+  "covers",
+  "dim",
+  "dimming",
   "preview",
   "palette",
   "swatch",
@@ -88,6 +97,10 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Reader Formatting",
   "Reader",
   "EPUB",
+  "EPUB images",
+  "Dim images in Dark mode",
+  "dim images",
+  "image dimming",
   "preset",
   "role",
   "page background",
@@ -643,6 +656,19 @@ export function AppearanceSection({
                   </div>
                 </div>
 
+                <div className="flex items-center">
+                  <Checkbox
+                    id="app-cover-dimming"
+                    label="Dim book covers in Dark mode"
+                    checked={settings.appearance.dimBookCoversInDarkMode}
+                    onChange={(event) =>
+                      updateSettingsFireAndForget({
+                        appearance: { dimBookCoversInDarkMode: event.target.checked },
+                      })
+                    }
+                  />
+                </div>
+
                 {showAppThemeEditor ? (
                   <div data-testid="app-custom-theme-controls" className="flex flex-col gap-2">
                     <div
@@ -1004,6 +1030,18 @@ export function AppearanceSection({
                       )}
                     </>
                   ) : null}
+                  <div className="flex items-center justify-between gap-3">
+                    <Checkbox
+                      id="reader-dim-images-dark-mode"
+                      label="Dim images in Dark mode"
+                      checked={readerFormatting.dimImagesInDarkMode}
+                      onChange={(event) =>
+                        updateReaderFormattingFireAndForget({
+                          dimImagesInDarkMode: event.target.checked,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               ) : null}
             </div>

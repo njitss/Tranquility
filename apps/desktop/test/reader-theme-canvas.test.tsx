@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { render, waitFor } from "@testing-library/react";
-import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
+import { render, screen, waitFor } from "@testing-library/react";
+import { tokens } from "@tranquility/design-system";
+import { DEFAULT_READER_FORMATTING, type ReaderFormatting } from "@tranquility/shared";
 import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,11 +12,15 @@ vi.mock("../src/renderer/src/vendor/foliate-js/overlayer.js", () => ({
   },
 }));
 
+import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import {
   FoliateReaderCanvas,
   type FoliateReaderHandle,
   TRANSIENT_READ_ALOUD_KEY,
 } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
+import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
+
+const DARK_IMAGE_DIM_FILTER_RULE = `filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;`;
 
 const transientAddCalls: Array<{
   key: string;
@@ -174,6 +179,83 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
     });
     expect(transientAddCalls.at(-1)?.key).toBe(TRANSIENT_READ_ALOUD_KEY);
     expect(view.styles.some((css) => css.includes("background: #e8dfcf !important;"))).toBe(true);
+  });
+
+  it("applies the shared image dimming rule to renderer styles only in dark mode when checked", async () => {
+    const ref = createRef<FoliateReaderHandle>();
+    const renderCanvas = (formatting: ReaderFormatting, resolvedTheme: "light" | "dark") =>
+      createElement(FoliateReaderCanvas, {
+        ref,
+        epubSha256: "c".repeat(64),
+        bookTitle: "Image Dimming Canvas Book",
+        initialCfi: null,
+        formatting,
+        resolvedTheme,
+        viewportWidth: 800,
+        highlights: [],
+        onTocLoaded: () => {},
+        onRelocate: () => {},
+        onTextSelected: () => {},
+        onSelectHighlight: () => {},
+      });
+
+    const { rerender } = render(
+      renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true }, "dark"),
+    );
+    const view = await waitFor(() => {
+      const element = document.querySelector("foliate-view") as FakeFoliateView | null;
+      expect(element?.initCalled).toBe(true);
+      return element as FakeFoliateView;
+    });
+    await waitFor(() => {
+      const css = view.styles.at(-1) ?? "";
+      expect(css).toContain("img, svg image {");
+      expect(css).toContain(DARK_IMAGE_DIM_FILTER_RULE);
+    });
+
+    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: false }, "dark"));
+    await waitFor(() => {
+      expect(view.styles.at(-1) ?? "").not.toContain("filter: brightness");
+    });
+
+    rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true }, "light"));
+    await waitFor(() => {
+      expect(view.styles.at(-1) ?? "").not.toContain("filter: brightness");
+    });
+  });
+
+  it("composes the Page Brightness canvas filter with dark-mode EPUB image dimming", async () => {
+    const seedBook = TEST_BOOKS[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const epubBook = {
+      ...structuredClone(seedBook),
+      id: "book-image-dimming-epub",
+      title: "Image Dimming EPUB",
+      epubSha256: "d".repeat(64),
+    };
+    const repository = createTestLibraryRepository({ books: [epubBook] });
+    await repository.updateReaderFormatting({
+      surfaceTheme: "obsidian",
+      matchSystemTheme: false,
+      brightness: 80,
+      dimImagesInDarkMode: true,
+    });
+
+    render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+
+    const canvas = await screen.findByTestId("reader-canvas");
+    expect(canvas.style.filter).toBe("brightness(0.8)");
+
+    const view = await waitFor(() => {
+      const element = document.querySelector("foliate-view") as FakeFoliateView | null;
+      expect(element?.initCalled).toBe(true);
+      return element as FakeFoliateView;
+    });
+    await waitFor(() => {
+      expect(view.styles.at(-1) ?? "").toContain(DARK_IMAGE_DIM_FILTER_RULE);
+    });
   });
 
   it("routes imperative navigation, search reveal, transient highlights, selection callbacks, and annotations through the canvas seam", async () => {
