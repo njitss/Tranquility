@@ -73,26 +73,31 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(card.querySelector("canvas[data-voice-orb='sage']")).not.toBeNull();
     fireEvent.click(card);
 
-    // View mode matches Stitch Voice Design — B compact dialog
+    // View mode matches the compact voice detail dialog.
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/Designed · English · 24 kHz · 00:07/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/English · 00:07/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Designed/i)).toBeNull();
+    expect(within(dialog).queryByText(/24 kHz/i)).toBeNull();
+    expect(within(dialog).queryByText(/Created/i)).toBeNull();
     expect(within(dialog).getByText("Warm British studio voice")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Name")).toBeNull();
-    expect(
-      within(dialog)
-        .getByRole("button", { name: /Use in Read-Aloud/i })
-        .querySelector("svg.lucide-headphones"),
-    ).not.toBeNull();
-    expect(
-      within(dialog)
-        .getByRole("button", { name: /^Discard$/i })
-        .querySelector("svg.lucide-trash-2"),
-    ).not.toBeNull();
-    expect(
-      within(dialog)
-        .getByRole("button", { name: "Export “Calm Clara”" })
-        .querySelector("svg.lucide-download"),
-    ).not.toBeNull();
+    expect(within(dialog).queryByRole("tooltip")).toBeNull();
+
+    const detailsButton = within(dialog).getByRole("button", { name: "Voice details" });
+    fireEvent.focus(detailsButton);
+    expect(within(dialog).getByRole("tooltip")).toHaveTextContent(
+      "Designed · 24 kHz · Created with Qwen3-TTS Voice Design",
+    );
+    fireEvent.blur(detailsButton);
+
+    const useButton = within(dialog).getByRole("button", { name: "Use voice" });
+    expect(useButton.querySelector("svg.lucide-headphones")).not.toBeNull();
+    const discardButton = within(dialog).getByRole("button", { name: "Discard" });
+    expect(discardButton.querySelector("svg.lucide-trash-2")).not.toBeNull();
+    expect(discardButton.textContent).toBe("");
+    const exportButton = within(dialog).getByRole("button", { name: "Export “Calm Clara”" });
+    expect(exportButton.querySelector("svg.lucide-share-2")).not.toBeNull();
+    expect(exportButton.textContent).toBe("");
     expect(
       within(dialog)
         .getByRole("button", { name: "Edit voice" })
@@ -100,7 +105,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     ).not.toBeNull();
 
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+      fireEvent.click(useButton);
     });
     expect(onUpdateSettings).toHaveBeenCalledWith({
       tts: {
@@ -138,7 +143,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(deleteCustomVoice).toHaveBeenCalledWith("voice-1");
   });
 
-  it("shows Custom Voice provenance labels and passive missing-Model status without starting downloads", async () => {
+  it("shows passive missing-Model status without visible provenance text or downloads", async () => {
     const designed = createTestCustomVoice({ id: "voice-designed", name: "Designed Voice" });
     const clonedInstalled = createTestCustomVoice({
       id: "voice-cloned-installed",
@@ -206,10 +211,17 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
+    const tooltipFor = async (card: HTMLElement) => {
+      fireEvent.click(card);
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.focus(within(dialog).getByRole("button", { name: "Voice details" }));
+      const content = within(dialog).getByRole("tooltip").textContent;
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close voice details" }));
+      return content;
+    };
+
     const designedCard = await screen.findByRole("button", { name: /^Designed Voice\b/i });
-    expect(
-      within(designedCard).getByText("Created with Qwen3-TTS Voice Design"),
-    ).toBeInTheDocument();
+    expect(within(designedCard).queryByText(/Created/i)).toBeNull();
     expect(within(designedCard).queryByText("Model not installed")).toBeNull();
 
     // Voice Design installation status comes from worker health, not a provider descriptor.
@@ -236,28 +248,39 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     ).toBeNull();
 
     const installedCard = screen.getByRole("button", { name: /^Cloned Installed\b/i });
-    expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();
+    expect(within(installedCard).queryByText(/Created/i)).toBeNull();
     expect(within(installedCard).queryByText("Model not installed")).toBeNull();
+    expect(await tooltipFor(installedCard)).toBe(
+      "Cloned · 24 kHz · Created with Qwen3-TTS 1.7B Base",
+    );
 
     const missingCard = screen.getByRole("button", { name: /^Cloned Missing\b/i });
-    expect(within(missingCard).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(missingCard).queryByText(/Created/i)).toBeNull();
     expect(within(missingCard).getByText("Model not installed")).toBeInTheDocument();
 
     const noModelCard = screen.getByRole("button", { name: /^Cloned Without Model\b/i });
-    expect(within(noModelCard).getByText("Created without a Base Model")).toBeInTheDocument();
+    expect(within(noModelCard).queryByText(/Created/i)).toBeNull();
     expect(within(noModelCard).queryByText("Model not installed")).toBeNull();
+    expect(await tooltipFor(noModelCard)).toBe("Cloned · 24 kHz · Created without a Base Model");
 
     const unknownCard = screen.getByRole("button", { name: /^Cloned Unknown\b/i });
-    expect(within(unknownCard).getByText("Created with other/model")).toBeInTheDocument();
+    expect(within(unknownCard).queryByText(/Created/i)).toBeNull();
     expect(within(unknownCard).getByText("Model not installed")).toBeInTheDocument();
+    expect(await tooltipFor(unknownCard)).toBe("Cloned · 24 kHz · Created with other/model");
 
     // Opening a voice with a missing Model shows the passive status and only activates through settings.
     fireEvent.click(missingCard);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Created/i)).toBeNull();
+    const detailsButton = within(dialog).getByRole("button", { name: "Voice details" });
+    fireEvent.focus(detailsButton);
+    expect(within(dialog).getByRole("tooltip")).toHaveTextContent(
+      "Cloned · 24 kHz · Created with Qwen3-TTS 0.6B Base",
+    );
+    fireEvent.blur(detailsButton);
     expect(within(dialog).getByText("Model not installed")).toBeInTheDocument();
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use voice/i }));
     });
     expect(onUpdateSettings).toHaveBeenCalledWith({
       tts: {
@@ -397,7 +420,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     fireEvent.click(card);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Use voice/i }));
     });
     expect(onUpdateSettings).toHaveBeenCalledWith({
       tts: {
@@ -445,7 +468,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     });
     fireEvent.click(screen.getByRole("button", { name: /^Calm Clara\b/i }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Use voice/i }));
     });
     expect(onUpdateSettings).toHaveBeenCalledWith({
       tts: {
@@ -888,7 +911,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(within(dialog).getByRole("button", { name: "Play voice preview" })).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use voice/i }));
     });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("activate failed");
 

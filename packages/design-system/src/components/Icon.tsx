@@ -127,6 +127,7 @@ export {
   Save,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,

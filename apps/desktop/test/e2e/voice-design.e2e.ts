@@ -112,7 +112,8 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     await designedCard.click();
     const modal = mainPage.getByRole("dialog");
     await expect(modal).toBeVisible();
-    await expect(modal.getByText(/Designed · English · 24 kHz/)).toBeVisible();
+    await expect(modal.getByText(/English · \d{2}:\d{2}/)).toBeVisible();
+    await expect(modal.getByText(/Designed|24 kHz|Created with/)).toHaveCount(0);
 
     await modal.getByRole("button", { name: "Edit voice" }).click();
     await modal.getByLabel("Name").fill("Warm Narrator");
@@ -130,7 +131,7 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     // 5. Activate in Read-Aloud -> verify in Settings & Test Playback against live worker
     await renamedCard.click();
     const activateModal = mainPage.getByRole("dialog");
-    await activateModal.getByRole("button", { name: "Use in Read-Aloud" }).click();
+    await activateModal.getByRole("button", { name: "Use voice" }).click();
     await expect(activateModal.getByText("Active", { exact: true })).toBeVisible();
     await activateModal.getByRole("button", { name: "Close voice details" }).click();
 

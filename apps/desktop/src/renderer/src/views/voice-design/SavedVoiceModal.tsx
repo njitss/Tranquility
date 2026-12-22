@@ -2,12 +2,12 @@ import {
   Badge,
   Button,
   Check,
-  Download,
   Field,
   FieldLabel,
   Headphones,
   Icon,
   IconButton,
+  Info,
   Input,
   Modal,
   Pause,
@@ -15,8 +15,10 @@ import {
   Play,
   Save,
   Select,
+  Share2,
   Text,
   Textarea,
+  Tooltip,
   Trash2,
   VoiceOrb,
   X,
@@ -89,6 +91,7 @@ export function SavedVoiceModal({
   const [playing, setPlaying] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const stopAudioRef = useRef<(() => void) | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const playSeqRef = useRef(0);
 
@@ -241,13 +244,14 @@ export function SavedVoiceModal({
       open={open}
       onOpenChange={(next) => !next && onClose()}
       aria-labelledby={titleId}
+      initialFocusRef={closeButtonRef}
       className="max-w-(--tq-layout-voice-design-modal-max-width) p-gutter-md gap-gutter-sm"
     >
       {!editing ? (
         <>
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-control bg-transparent flex items-center justify-center shrink-0">
                 <VoiceOrb
                   palette={voice.orbPalette}
                   seed={voice.orbSeed}
@@ -265,6 +269,19 @@ export function SavedVoiceModal({
                   >
                     {voice.name}
                   </h2>
+                  <Tooltip
+                    content={`${sourceLabel} · 24 kHz · ${formatCustomVoiceProvenance(voice.createdWith)}`}
+                  >
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      type="button"
+                      aria-label="Voice details"
+                      className="bg-transparent border-0 shrink-0"
+                    >
+                      <Icon icon={Info} size="xs" />
+                    </IconButton>
+                  </Tooltip>
                   {isActive ? (
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary font-label text-label-md leading-tight font-semibold shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
@@ -273,22 +290,20 @@ export function SavedVoiceModal({
                   ) : null}
                 </div>
                 <span className="font-mono text-mono-sm leading-tight tabular-nums text-on-surface-variant">
-                  {sourceLabel} · {getLanguageLabel(voice.language)} · 24 kHz · {durationLabel}
+                  {getLanguageLabel(voice.language)} · {durationLabel}
                 </span>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="font-ui text-ui-sm leading-tight text-on-surface-variant">
-                    {formatCustomVoiceProvenance(voice.createdWith)}
-                  </span>
-                  {modelMissing ? (
+                {modelMissing ? (
+                  <div className="flex flex-wrap items-center gap-1">
                     <Badge variant="status" tone="warn">
                       Model not installed
                     </Badge>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
               </div>
             </div>
 
             <IconButton
+              ref={closeButtonRef}
               variant="ghost"
               size="md"
               type="button"
@@ -331,17 +346,17 @@ export function SavedVoiceModal({
 
           <VoiceTransferFeedbackNotice feedback={feedback} />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
-            <div className="flex flex-wrap items-center gap-1">
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
+            <div className="flex items-center gap-1">
               <Button
                 variant="utility"
                 size="sm"
                 disabled={isActive}
                 onClick={() => void handleActivate()}
-                className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-semibold text-primary hover:bg-surface-container hover:text-primary"
+                className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-semibold text-primary hover:bg-surface-container hover:text-primary whitespace-nowrap"
               >
                 <Icon icon={isActive ? Check : Headphones} size="xs" />
-                <span>{isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}</span>
+                <span>{isActive ? "Voice in use" : "Use voice"}</span>
               </Button>
               {confirmDelete ? (
                 <>
@@ -350,7 +365,7 @@ export function SavedVoiceModal({
                     size="sm"
                     disabled={deleting}
                     onClick={() => void handleDelete()}
-                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium text-error hover:bg-error/10 hover:text-error"
+                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium text-error hover:bg-error/10 hover:text-error whitespace-nowrap"
                   >
                     <Icon icon={Trash2} size="xs" />
                     <span>{deleting ? "Discarding…" : "Confirm Discard"}</span>
@@ -360,37 +375,37 @@ export function SavedVoiceModal({
                     size="sm"
                     disabled={deleting}
                     onClick={() => setConfirmDelete(false)}
-                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium"
+                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium whitespace-nowrap"
                   >
                     <Icon icon={X} size="xs" />
                     <span>Cancel</span>
                   </Button>
                 </>
               ) : (
-                <Button
-                  variant="utility"
-                  size="sm"
+                <IconButton
+                  variant="ghost"
+                  size="md"
+                  type="button"
                   disabled={deleting}
                   onClick={() => setConfirmDelete(true)}
-                  className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium text-error hover:bg-error/10 hover:text-error"
+                  aria-label="Discard"
+                  className="text-error hover:bg-error/10 hover:text-error"
                 >
-                  <Icon icon={Trash2} size="xs" />
-                  <span>Discard</span>
-                </Button>
+                  <Icon icon={Trash2} size="sm" />
+                </IconButton>
               )}
             </div>
 
             <div className="flex items-center gap-1">
-              <Button
-                variant="utility"
-                size="sm"
+              <IconButton
+                variant="ghost"
+                size="md"
+                type="button"
                 onClick={() => onExport(voice)}
                 aria-label={`Export “${voice.name}”`}
-                className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium"
               >
-                <Icon icon={Download} size="xs" />
-                <span>Export</span>
-              </Button>
+                <Icon icon={Share2} size="sm" />
+              </IconButton>
               <IconButton
                 variant="ghost"
                 size="md"
@@ -414,6 +429,7 @@ export function SavedVoiceModal({
               Edit Voice
             </h2>
             <IconButton
+              ref={closeButtonRef}
               variant="ghost"
               size="md"
               type="button"

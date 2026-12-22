@@ -41,7 +41,7 @@ describe("VoiceDesignView Custom Voice export", () => {
     const claraExport = within(claraDialog).getByRole("button", {
       name: "Export “Calm Clara”",
     });
-    expect(claraExport.querySelector("svg.lucide-download")).not.toBeNull();
+    expect(claraExport.querySelector("svg.lucide-share-2")).not.toBeNull();
 
     await act(async () => {
       fireEvent.click(claraExport);
