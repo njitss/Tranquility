@@ -1,3 +1,4 @@
+import { resolveReaderTheme } from "@tranquility/design-system";
 import type { HighlightPaletteEntry, ReaderFormatting } from "@tranquility/shared";
 import {
   DEFAULT_READER_FORMATTING,
@@ -67,6 +68,25 @@ describe("foliate-helpers", () => {
     );
     expect(standardAttrs.margin).toMatch(/px$/);
     expect(standardAttrs.maxInlineSize).toMatch(/px$/);
+  });
+
+  it("dims EPUB content images only in dark mode when Dim images in Dark mode is enabled", () => {
+    const checked = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: true };
+    const unchecked = { ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: false };
+
+    const darkCss = buildFoliateStyles(checked, "dark");
+    expect(darkCss).toContain("img, svg image {");
+    expect(darkCss).toContain("filter: brightness(0.7) !important;");
+
+    expect(buildFoliateStyles(unchecked, "dark")).not.toContain("filter: brightness");
+    expect(buildFoliateStyles(checked, "light")).not.toContain("filter: brightness");
+
+    const warmFormatting = { ...checked, surfaceTheme: "warm" as const, matchSystemTheme: false };
+    const warmTheme = resolveReaderTheme({ formatting: warmFormatting });
+    expect(warmTheme.scheme).toBe("light");
+    expect(buildFoliateStyles(warmFormatting, warmTheme.scheme)).not.toContain(
+      "filter: brightness",
+    );
   });
 
   it("injects resolved reader colors into iframe styles for current and future chapters", () => {

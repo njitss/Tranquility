@@ -60,6 +60,72 @@ describe("reader theme settings basics", () => {
     expect(within(readerSubsection).queryByLabelText("Custom Theme")).not.toBeInTheDocument();
   });
 
+  it("shows a checked Dim images in Dark mode checkbox in E-Reader Appearance and persists toggles in Light, Dark, and System modes", async () => {
+    const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    expandReaderAppearance();
+
+    const checkbox = screen.getByRole("checkbox", { name: "Dim images in Dark mode" });
+    expect(checkbox).toBeVisible();
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toHaveAttribute("type", "checkbox");
+
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenLastCalledWith({
+        method: "updateReaderFormatting",
+        patch: { dimImagesInDarkMode: false },
+      });
+    });
+
+    const mode = screen.getByLabelText("Mode");
+    let expectedChecked = false;
+    for (const value of ["light", "dark", "system"]) {
+      fireEvent.change(mode, { target: { value } });
+      expect(checkbox).toBeVisible();
+      expectedChecked = !expectedChecked;
+      fireEvent.click(checkbox);
+      if (expectedChecked) {
+        expect(checkbox).toBeChecked();
+      } else {
+        expect(checkbox).not.toBeChecked();
+      }
+      await waitFor(() => {
+        expect(libraryCall).toHaveBeenLastCalledWith({
+          method: "updateReaderFormatting",
+          patch: { dimImagesInDarkMode: expectedChecked },
+        });
+      });
+    }
+  });
+
+  it("keeps the Dim images in Dark mode checkbox visible and usable in Warm mode", async () => {
+    const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS), {
+      initialFormatting: { surfaceTheme: "warm", matchSystemTheme: false },
+    });
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    expandReaderAppearance();
+
+    expect(screen.getByTestId("reader-warm-override-badge")).toBeVisible();
+    const checkbox = screen.getByRole("checkbox", { name: "Dim images in Dark mode" });
+    expect(checkbox).toBeVisible();
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenLastCalledWith({
+        method: "updateReaderFormatting",
+        patch: { dimImagesInDarkMode: false },
+      });
+    });
+  });
+
   it("shows the conditional Custom Theme selector and edit action for an active custom Reader Theme", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const first = createReaderTheme("theme-reader-1", "Cozy Evening");
