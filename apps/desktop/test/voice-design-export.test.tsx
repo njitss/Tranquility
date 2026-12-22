@@ -47,7 +47,9 @@ describe("VoiceDesignView Custom Voice export", () => {
       fireEvent.click(claraExport);
     });
     expect(exportCustomVoice).toHaveBeenCalledWith("voice-1");
-    expect(await screen.findByRole("status")).toHaveTextContent("“Calm Clara” was exported.");
+    expect(await within(claraDialog).findByRole("status")).toHaveTextContent(
+      "“Calm Clara” was exported.",
+    );
     fireEvent.click(within(claraDialog).getByRole("button", { name: "Close voice details" }));
 
     const arthurDialog = await openVoiceDialog("Warm Arthur");
@@ -55,7 +57,9 @@ describe("VoiceDesignView Custom Voice export", () => {
       fireEvent.click(within(arthurDialog).getByRole("button", { name: "Export “Warm Arthur”" }));
     });
     expect(exportCustomVoice).toHaveBeenLastCalledWith("voice-2");
-    expect(await screen.findByRole("status")).toHaveTextContent("“Warm Arthur” was exported.");
+    expect(await within(arthurDialog).findByRole("status")).toHaveTextContent(
+      "“Warm Arthur” was exported.",
+    );
   });
 
   it("reports export cancellation calmly and replaces prior feedback", async () => {
@@ -89,15 +93,15 @@ describe("VoiceDesignView Custom Voice export", () => {
     await act(async () => {
       fireEvent.click(exportButton);
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Couldn't export this Custom Voice. Try again.",
     );
 
     await act(async () => {
       fireEvent.click(exportButton);
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("Export cancelled.");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Export cancelled.");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 
   it("reports calm errors for failed exports, thrown bridge errors, and a missing export bridge", async () => {
@@ -131,14 +135,16 @@ describe("VoiceDesignView Custom Voice export", () => {
     await act(async () => {
       fireEvent.click(exportButton);
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Couldn't export this Custom Voice. Try again.",
     );
 
     await act(async () => {
       fireEvent.click(exportButton);
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(CUSTOM_VOICE_EXPORT_FAILED_MESSAGE);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+    );
     expect(screen.queryByText("ipc exploded")).toBeNull();
     unmount();
 
@@ -158,7 +164,9 @@ describe("VoiceDesignView Custom Voice export", () => {
     await act(async () => {
       fireEvent.click(within(missingDialog).getByRole("button", { name: "Export “Error Voice”" }));
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Export is unavailable.");
+    expect(await within(missingDialog).findByRole("alert")).toHaveTextContent(
+      "Export is unavailable.",
+    );
   });
 
   it("ignores pending export results after the workspace unmounts", async () => {

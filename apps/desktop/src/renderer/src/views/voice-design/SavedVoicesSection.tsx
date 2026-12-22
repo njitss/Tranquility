@@ -5,23 +5,22 @@ import {
   ChevronDown,
   ChevronRight,
   Icon,
-  Text,
   Upload,
   VoiceOrb,
   Volume2,
 } from "@tranquility/design-system";
 import type { CustomVoice } from "@tranquility/shared";
+import { useId } from "react";
+import {
+  type VoiceTransferFeedback,
+  VoiceTransferFeedbackNotice,
+} from "./VoiceTransferFeedbackNotice.js";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
 import {
   type CustomVoiceModelAvailability,
   formatCustomVoiceProvenance,
   isCustomVoiceModelInstalled,
 } from "./provenance.js";
-
-export interface VoiceTransferFeedback {
-  readonly tone: "status" | "error";
-  readonly messages: readonly string[];
-}
 
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
@@ -46,6 +45,10 @@ export function SavedVoicesSection({
   importing,
   feedback,
 }: SavedVoicesSectionProps) {
+  const baseId = useId();
+  const triggerId = `${baseId}-trigger`;
+  const panelId = `${baseId}-panel`;
+
   return (
     <Card
       as="section"
@@ -58,10 +61,11 @@ export function SavedVoicesSection({
         <Button
           size="unstyled"
           variant="utility"
+          id={triggerId}
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          aria-controls="saved-voices-grid"
+          aria-controls={panelId}
           className="flex-1 min-w-0 rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-container transition-colors duration-state-change cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary"
         >
           <span className="flex items-center gap-2 min-w-0">
@@ -94,24 +98,14 @@ export function SavedVoicesSection({
         </Button>
       </div>
 
-      {feedback && feedback.messages.length > 0 ? (
-        <div
-          role={feedback.tone === "error" ? "alert" : "status"}
-          className="mb-1.5 flex flex-col gap-1"
-        >
-          {feedback.messages.map((message, index) => (
-            <Text
-              key={`${index}-${message}`}
-              variant="ui-sm"
-              tone={feedback.tone === "error" ? "error" : "muted"}
-            >
-              {message}
-            </Text>
-          ))}
-        </div>
-      ) : null}
+      <VoiceTransferFeedbackNotice feedback={feedback} className="mb-1.5 flex flex-col gap-1" />
 
-      <div id="saved-voices-grid" hidden={!open} className="pt-1">
+      <div
+        id={panelId}
+        aria-labelledby={triggerId}
+        hidden={!open}
+        className="flex flex-col gap-gutter-sm px-0.5 pt-1"
+      >
         {voices.length === 0 ? (
           <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
             No saved Custom Voices yet.

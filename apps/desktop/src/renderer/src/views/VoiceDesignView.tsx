@@ -27,11 +27,9 @@ import {
 import { CloneFromAudioCard } from "./voice-design/CloneFromAudioCard.js";
 import { PreviewSaveCard } from "./voice-design/PreviewSaveCard.js";
 import { SavedVoiceModal } from "./voice-design/SavedVoiceModal.js";
-import {
-  SavedVoicesSection,
-  type VoiceTransferFeedback,
-} from "./voice-design/SavedVoicesSection.js";
+import { SavedVoicesSection } from "./voice-design/SavedVoicesSection.js";
 import { VoicePromptCard } from "./voice-design/VoicePromptCard.js";
+import type { VoiceTransferFeedback } from "./voice-design/VoiceTransferFeedbackNotice.js";
 import type { ActiveVoiceTake } from "./voice-design/types.js";
 
 const VOICE_DESIGN_DOWNLOAD_KEY = `${CUSTOM_VOICE_DESIGN_PROVIDER_ID}:${CUSTOM_VOICE_DESIGN_MODEL_ID}`;
@@ -608,10 +606,13 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         open={savedOpen}
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
-        onSelectVoice={setSelectedVoice}
+        onSelectVoice={(voice) => {
+          setSelectedVoice(voice);
+          setVoiceFeedback(null);
+        }}
         onImportVoice={() => void handleImportVoices()}
         importing={importingVoices}
-        feedback={voiceFeedback}
+        feedback={selectedVoice ? null : voiceFeedback}
       />
 
       <CloneFromAudioCard
@@ -677,6 +678,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       <SavedVoiceModal
         voice={selectedVoice}
         modelAvailability={modelAvailability}
+        feedback={selectedVoice ? voiceFeedback : null}
         open={selectedVoice !== null}
         isActive={selectedVoice ? isVoiceActive(selectedVoice) : false}
         onClose={() => setSelectedVoice(null)}

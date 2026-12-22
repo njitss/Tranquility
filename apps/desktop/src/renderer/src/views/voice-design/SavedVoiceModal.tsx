@@ -31,6 +31,10 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { playWavBytes } from "../../lib/wav-encoder.js";
 import {
+  type VoiceTransferFeedback,
+  VoiceTransferFeedbackNotice,
+} from "./VoiceTransferFeedbackNotice.js";
+import {
   VOICE_LANGUAGE_OPTIONS,
   WaveformBars,
   formatDurationClock,
@@ -45,6 +49,7 @@ import {
 export interface SavedVoiceModalProps {
   voice: CustomVoice | null;
   modelAvailability: CustomVoiceModelAvailability | null;
+  feedback: VoiceTransferFeedback | null;
   open: boolean;
   isActive: boolean;
   onClose: () => void;
@@ -61,6 +66,7 @@ export interface SavedVoiceModalProps {
 export function SavedVoiceModal({
   voice,
   modelAvailability,
+  feedback,
   open,
   isActive,
   onClose,
@@ -322,6 +328,8 @@ export function SavedVoiceModal({
               {errorMessage}
             </Text>
           ) : null}
+
+          <VoiceTransferFeedbackNotice feedback={feedback} />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
             <div className="flex flex-wrap items-center gap-1">
