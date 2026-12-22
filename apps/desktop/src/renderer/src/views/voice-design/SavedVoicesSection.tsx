@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  Card,
   ChevronDown,
   ChevronRight,
   Icon,
@@ -16,11 +15,7 @@ import {
   VoiceTransferFeedbackNotice,
 } from "./VoiceTransferFeedbackNotice.js";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
-import {
-  type CustomVoiceModelAvailability,
-  formatCustomVoiceProvenance,
-  isCustomVoiceModelInstalled,
-} from "./provenance.js";
+import { type CustomVoiceModelAvailability, isCustomVoiceModelInstalled } from "./provenance.js";
 
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
@@ -50,14 +45,12 @@ export function SavedVoicesSection({
   const panelId = `${baseId}-panel`;
 
   return (
-    <Card
-      as="section"
-      variant="shell"
+    <section
       aria-label="Saved Voices"
       data-testid="saved-voices-section"
-      className="p-gutter-md flex flex-col gap-gutter-sm"
+      className="flex flex-col gap-1.5"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-gutter-sm">
         <Button
           size="unstyled"
           variant="utility"
@@ -66,7 +59,7 @@ export function SavedVoicesSection({
           onClick={onToggle}
           aria-expanded={open}
           aria-controls={panelId}
-          className="flex-1 min-w-0 rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-container transition-colors duration-state-change cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary"
+          className="w-full min-w-0 rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-container transition-colors duration-state-change cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary"
         >
           <span className="flex items-center gap-2 min-w-0">
             <Icon
@@ -84,18 +77,6 @@ export function SavedVoicesSection({
             className="text-on-surface-variant shrink-0"
           />
         </Button>
-        <Button
-          size="unstyled"
-          variant="utility"
-          type="button"
-          onClick={onImportVoice}
-          disabled={importing}
-          aria-label="Import Voice"
-          className="shrink-0 gap-1 rounded-control px-2 py-1 font-label text-label-md leading-tight font-medium"
-        >
-          <Icon icon={Upload} size="xs" />
-          <span>Import Voice</span>
-        </Button>
       </div>
 
       <VoiceTransferFeedbackNotice feedback={feedback} className="mb-1.5 flex flex-col gap-1" />
@@ -106,6 +87,21 @@ export function SavedVoicesSection({
         hidden={!open}
         className="flex flex-col gap-gutter-sm px-0.5 pt-1"
       >
+        <div className="flex items-center justify-end">
+          <Button
+            size="unstyled"
+            variant="utility"
+            type="button"
+            onClick={onImportVoice}
+            disabled={importing}
+            aria-label="Import Voice"
+            className="shrink-0 gap-1 rounded-control px-2 py-1 font-label text-label-md leading-tight font-medium"
+          >
+            <Icon icon={Upload} size="xs" />
+            <span>Import Voice</span>
+          </Button>
+        </div>
+
         {voices.length === 0 ? (
           <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
             No saved Custom Voices yet.
@@ -127,7 +123,7 @@ export function SavedVoicesSection({
           </div>
         )}
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -158,7 +154,7 @@ export function SavedVoiceCard({
         onClick={onSelect}
         className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-control"
       >
-        <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
+        <div className="w-9 h-9 rounded-control bg-transparent flex items-center justify-center shrink-0">
           <VoiceOrb
             palette={voice.orbPalette}
             seed={voice.orbSeed}
@@ -186,9 +182,6 @@ export function SavedVoiceCard({
               {getLanguageLabel(voice.language)}
             </span>
           </div>
-          <span className="font-ui text-ui-sm leading-tight text-on-surface-variant truncate">
-            {formatCustomVoiceProvenance(voice.createdWith)}
-          </span>
           {modelMissing ? (
             <Badge variant="status" tone="warn" className="mt-1 self-start">
               Model not installed

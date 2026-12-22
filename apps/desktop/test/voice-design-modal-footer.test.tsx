@@ -29,7 +29,7 @@ describe("VoiceDesignView modal footer", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /^Active Voice\b/i }));
     const dialog = await screen.findByRole("dialog");
-    const activeButton = within(dialog).getByRole("button", { name: "Active in Read-Aloud" });
+    const activeButton = within(dialog).getByRole("button", { name: "Voice in use" });
     expect(activeButton).toBeDisabled();
     expect(activeButton.querySelector("svg.lucide-check")).not.toBeNull();
 

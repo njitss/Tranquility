@@ -108,7 +108,7 @@ describe("VoiceDesignView Custom Voice import", () => {
     );
 
     const importedCard = await screen.findByRole("button", { name: /^Imported Voice\b/i });
-    expect(within(importedCard).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(importedCard).queryByText(/Created/i)).toBeNull();
     expect(within(importedCard).getByText("Model not installed")).toBeInTheDocument();
     expect(listCustomVoices).toHaveBeenCalledTimes(2);
     expect(loadModel).not.toHaveBeenCalled();
@@ -247,7 +247,7 @@ describe("VoiceDesignView Custom Voice import", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows import feedback even when Saved Voices is collapsed", async () => {
+  it("toggles Import Voice with Saved Voices and keeps import feedback visible when collapsed", async () => {
     const importCustomVoices = vi.fn(
       async (): Promise<CustomVoiceImportResult> => ({
         status: "completed",
@@ -269,18 +269,19 @@ describe("VoiceDesignView Custom Voice import", () => {
     });
 
     renderVoiceDesign(bridge);
-    await screen.findByRole("button", { name: "Import Voice" });
-    const toggle = screen.getByRole("button", { name: "Saved Voices" });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-
+    const importButton = await screen.findByRole("button", { name: "Import Voice" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Import Voice" }));
+      fireEvent.click(importButton);
     });
 
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("“Collapsed Voice” was imported from “Collapsed.zip”.");
-    expect(status).not.toHaveAttribute("hidden");
+
+    const toggle = screen.getByRole("button", { name: "Saved Voices" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Import Voice" })).toBeNull();
+    expect(screen.getByRole("status")).not.toHaveAttribute("hidden");
   });
 
   it("refreshes Saved Voices when the Library changes in another window", async () => {
