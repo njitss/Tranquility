@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -49,6 +49,28 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(within(region).getByRole("button", { name: /TOC/i }));
     expect(screen.queryByRole("dialog", { name: "Themes and Settings" })).not.toBeInTheDocument();
     expect(await screen.findByRole("dialog", { name: /Table of Contents/i })).toBeInTheDocument();
+  });
+
+  it("omits a duplicate Dim images in Dark mode control from the popover and restores it on Reset to Defaults", async () => {
+    const repository = createTestLibraryRepository();
+    await repository.updateReaderFormatting({ dimImagesInDarkMode: false });
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "Dim images in Dark mode" }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Dim images in Dark mode")).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Reset to Defaults/i }));
+    await waitFor(async () => {
+      expect((await repository.getReaderFormatting()).dimImagesInDarkMode).toBe(true);
+    });
   });
 
   it("updates page brightness slider and text size A-/A+ controls live on Reading Room canvas and repository", async () => {

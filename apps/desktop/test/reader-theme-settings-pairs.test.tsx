@@ -626,6 +626,10 @@ describe("reader theme settings pairs", () => {
       "Obsidian",
       "Default Light",
       "Default Dark",
+      "Dim images in Dark mode",
+      "dim images",
+      "EPUB images",
+      "image dimming",
     ]) {
       fireEvent.change(search, { target: { value: query } });
       expect(screen.getByTestId("appearance-section")).toBeVisible();
