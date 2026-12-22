@@ -5,6 +5,7 @@ import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 
 import { describe, expect, it } from "vitest";
 
+import { isRenderedAfter } from "./helpers/dom-order-fixtures.js";
 import {
   createReaderTheme,
   expandReaderAppearance,
@@ -75,7 +76,7 @@ describe("reader theme settings basics", () => {
     expect(slider).toHaveAttribute("type", "range");
     expect(slider).toHaveAttribute("min", "0");
     expect(slider).toHaveAttribute("max", "100");
-    expect(slider).toHaveAttribute("step", "5");
+    expect(slider).toHaveAttribute("step", "1");
     expect(slider).toHaveValue("30");
     expect(within(readerSubsection).getByText("30%")).toBeVisible();
 
@@ -146,9 +147,7 @@ describe("reader theme settings basics", () => {
     const presetRow = screen.getByTestId("reader-custom-preset-row");
 
     for (const control of [modeRow, customThemeModeRow, presetRow]) {
-      expect(
-        Boolean(control.compareDocumentPosition(slider) & Node.DOCUMENT_POSITION_FOLLOWING),
-      ).toBe(true);
+      expect(isRenderedAfter(slider, control)).toBe(true);
     }
   });
 
@@ -161,9 +160,7 @@ describe("reader theme settings basics", () => {
 
     const slider = screen.getByRole("slider", { name: "Dim images in Dark mode" });
     const modeRow = screen.getByTestId("reader-appearance-row");
-    expect(
-      Boolean(modeRow.compareDocumentPosition(slider) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
+    expect(isRenderedAfter(slider, modeRow)).toBe(true);
     expect(screen.queryByTestId("reader-custom-theme-mode-row")).not.toBeInTheDocument();
   });
 

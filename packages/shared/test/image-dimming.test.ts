@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_IMAGE_DIMMING_PERCENT,
+  IMAGE_DIMMING_STEP_PERCENT,
   ImageDimmingPercentSchema,
   MAX_IMAGE_DIMMING_PERCENT,
   MIN_IMAGE_DIMMING_PERCENT,
@@ -8,10 +9,11 @@ import {
 } from "../src/index.js";
 
 describe("shared image dimming", () => {
-  it("defines a 30% default within a 0-100 range", () => {
+  it("defines a 30% default within a 0-100 range at 1% steps", () => {
     expect(DEFAULT_IMAGE_DIMMING_PERCENT).toBe(30);
     expect(MIN_IMAGE_DIMMING_PERCENT).toBe(0);
     expect(MAX_IMAGE_DIMMING_PERCENT).toBe(100);
+    expect(IMAGE_DIMMING_STEP_PERCENT).toBe(1);
     expect(ImageDimmingPercentSchema.parse(undefined)).toBe(30);
   });
 

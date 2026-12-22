@@ -3,6 +3,7 @@ import { z } from "zod";
 export const DEFAULT_IMAGE_DIMMING_PERCENT = 30;
 export const MIN_IMAGE_DIMMING_PERCENT = 0;
 export const MAX_IMAGE_DIMMING_PERCENT = 100;
+export const IMAGE_DIMMING_STEP_PERCENT = 1;
 
 /**
  * Persisted image dimming strength as an integer percentage. Legacy boolean values migrate

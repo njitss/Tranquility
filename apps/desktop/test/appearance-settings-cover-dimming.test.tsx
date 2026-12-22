@@ -3,12 +3,9 @@ import { fireEvent, screen } from "@testing-library/react";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
 import { createCustomTheme, renderSettings } from "./helpers/appearance-settings-fixtures.js";
+import { isRenderedAfter } from "./helpers/dom-order-fixtures.js";
 
 const COVER_DIMMING_LABEL = "Dim book covers in Dark mode";
-
-function isAfter(node: Node, reference: Node): boolean {
-  return Boolean(reference.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
-}
 
 describe("appearance settings cover dimming", () => {
   it("shows a 30% slider by default and persists numeric percentage changes", () => {
@@ -19,16 +16,16 @@ describe("appearance settings cover dimming", () => {
     expect(slider).toHaveAttribute("type", "range");
     expect(slider).toHaveAttribute("min", "0");
     expect(slider).toHaveAttribute("max", "100");
-    expect(slider).toHaveAttribute("step", "5");
+    expect(slider).toHaveAttribute("step", "1");
     expect(slider).toHaveValue("30");
     expect(screen.getByText("30%")).toBeVisible();
 
-    fireEvent.change(slider, { target: { value: "55" } });
+    fireEvent.change(slider, { target: { value: "33" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
-      appearance: { dimBookCoversInDarkMode: 55 },
+      appearance: { dimBookCoversInDarkMode: 33 },
     });
-    expect(slider).toHaveValue("55");
-    expect(screen.getByText("55%")).toBeVisible();
+    expect(slider).toHaveValue("33");
+    expect(screen.getByText("33%")).toBeVisible();
 
     fireEvent.change(slider, { target: { value: "0" } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
@@ -114,9 +111,9 @@ describe("appearance settings cover dimming", () => {
     const themeModeRow = screen.getByTestId("app-custom-theme-mode-row");
     const presetRow = screen.getByTestId("app-custom-preset-row");
 
-    expect(isAfter(slider, modeRow)).toBe(true);
-    expect(isAfter(slider, themeModeRow)).toBe(true);
-    expect(isAfter(slider, presetRow)).toBe(true);
+    expect(isRenderedAfter(slider, modeRow)).toBe(true);
+    expect(isRenderedAfter(slider, themeModeRow)).toBe(true);
+    expect(isRenderedAfter(slider, presetRow)).toBe(true);
   });
 
   it("places the slider after the mode row when no custom themes exist", () => {
@@ -124,7 +121,7 @@ describe("appearance settings cover dimming", () => {
 
     const slider = screen.getByRole("slider", { name: COVER_DIMMING_LABEL });
     const modeRow = screen.getByTestId("app-appearance-row");
-    expect(isAfter(slider, modeRow)).toBe(true);
+    expect(isRenderedAfter(slider, modeRow)).toBe(true);
     expect(screen.queryByTestId("app-custom-theme-controls")).not.toBeInTheDocument();
   });
 

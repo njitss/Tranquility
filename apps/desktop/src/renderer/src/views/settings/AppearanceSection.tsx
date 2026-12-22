@@ -21,7 +21,10 @@ import {
   type CustomReaderTheme,
   DEFAULT_READER_FORMATTING,
   DEFAULT_THEME_SLOT_ID,
+  IMAGE_DIMMING_STEP_PERCENT,
   InMemoryLibraryRepository,
+  MAX_IMAGE_DIMMING_PERCENT,
+  MIN_IMAGE_DIMMING_PERCENT,
   type PartialAppSettings,
   type PartialReaderFormatting,
   type ReaderFormatting,
@@ -795,9 +798,9 @@ export function AppearanceSection({
                   id="app-cover-dimming"
                   label="Dim book covers in Dark mode"
                   aria-label="Dim book covers in Dark mode"
-                  min={0}
-                  max={100}
-                  step={5}
+                  min={MIN_IMAGE_DIMMING_PERCENT}
+                  max={MAX_IMAGE_DIMMING_PERCENT}
+                  step={IMAGE_DIMMING_STEP_PERCENT}
                   value={settings.appearance.dimBookCoversInDarkMode}
                   displayValue={`${settings.appearance.dimBookCoversInDarkMode}%`}
                   onChange={(event) =>
@@ -1037,9 +1040,9 @@ export function AppearanceSection({
                     id="reader-dim-images-dark-mode"
                     label="Dim images in Dark mode"
                     aria-label="Dim images in Dark mode"
-                    min={0}
-                    max={100}
-                    step={5}
+                    min={MIN_IMAGE_DIMMING_PERCENT}
+                    max={MAX_IMAGE_DIMMING_PERCENT}
+                    step={IMAGE_DIMMING_STEP_PERCENT}
                     value={readerFormatting.dimImagesInDarkMode}
                     displayValue={`${readerFormatting.dimImagesInDarkMode}%`}
                     onChange={(event) =>
