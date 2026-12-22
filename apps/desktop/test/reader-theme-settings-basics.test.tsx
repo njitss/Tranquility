@@ -5,6 +5,7 @@ import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 
 import { describe, expect, it } from "vitest";
 
+import { isRenderedAfter } from "./helpers/dom-order-fixtures.js";
 import {
   createReaderTheme,
   expandReaderAppearance,
@@ -60,49 +61,53 @@ describe("reader theme settings basics", () => {
     expect(within(readerSubsection).queryByLabelText("Custom Theme")).not.toBeInTheDocument();
   });
 
-  it("shows a checked Dim images in Dark mode checkbox in E-Reader Appearance and persists toggles in Light, Dark, and System modes", async () => {
+  it("shows a 30% Dim images in Dark mode slider in E-Reader Appearance and persists numeric changes in Light, Dark, and System modes", async () => {
     const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
     await waitFor(() => {
       expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
     });
     expandReaderAppearance();
 
-    const checkbox = screen.getByRole("checkbox", { name: "Dim images in Dark mode" });
-    expect(checkbox).toBeVisible();
-    expect(checkbox).toBeChecked();
-    expect(checkbox).toHaveAttribute("type", "checkbox");
+    const readerSubsection = screen.getByTestId("reader-appearance-subsection");
+    const slider = within(readerSubsection).getByRole("slider", {
+      name: "Dim images in Dark mode",
+    });
+    expect(slider).toBeVisible();
+    expect(slider).toHaveAttribute("type", "range");
+    expect(slider).toHaveAttribute("min", "0");
+    expect(slider).toHaveAttribute("max", "100");
+    expect(slider).toHaveAttribute("step", "1");
+    expect(slider).toHaveValue("30");
+    expect(within(readerSubsection).getByText("30%")).toBeVisible();
 
-    fireEvent.click(checkbox);
-    expect(checkbox).not.toBeChecked();
+    fireEvent.change(slider, { target: { value: "45" } });
+    expect(slider).toHaveValue("45");
+    expect(within(readerSubsection).getByText("45%")).toBeVisible();
     await waitFor(() => {
       expect(libraryCall).toHaveBeenLastCalledWith({
         method: "updateReaderFormatting",
-        patch: { dimImagesInDarkMode: false },
+        patch: { dimImagesInDarkMode: 45 },
       });
     });
 
     const mode = screen.getByLabelText("Mode");
-    let expectedChecked = false;
-    for (const value of ["light", "dark", "system"]) {
-      fireEvent.change(mode, { target: { value } });
-      expect(checkbox).toBeVisible();
-      expectedChecked = !expectedChecked;
-      fireEvent.click(checkbox);
-      if (expectedChecked) {
-        expect(checkbox).toBeChecked();
-      } else {
-        expect(checkbox).not.toBeChecked();
-      }
+    let value = 50;
+    for (const modeValue of ["light", "dark", "system"]) {
+      fireEvent.change(mode, { target: { value: modeValue } });
+      expect(slider).toBeVisible();
+      fireEvent.change(slider, { target: { value: String(value) } });
+      expect(slider).toHaveValue(String(value));
       await waitFor(() => {
         expect(libraryCall).toHaveBeenLastCalledWith({
           method: "updateReaderFormatting",
-          patch: { dimImagesInDarkMode: expectedChecked },
+          patch: { dimImagesInDarkMode: value },
         });
       });
+      value += 10;
     }
   });
 
-  it("keeps the Dim images in Dark mode checkbox visible and usable in Warm mode", async () => {
+  it("keeps the Dim images in Dark mode slider visible and usable in Warm mode", async () => {
     const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS), {
       initialFormatting: { surfaceTheme: "warm", matchSystemTheme: false },
     });
@@ -112,18 +117,51 @@ describe("reader theme settings basics", () => {
     expandReaderAppearance();
 
     expect(screen.getByTestId("reader-warm-override-badge")).toBeVisible();
-    const checkbox = screen.getByRole("checkbox", { name: "Dim images in Dark mode" });
-    expect(checkbox).toBeVisible();
-    expect(checkbox).toBeChecked();
+    const slider = screen.getByRole("slider", { name: "Dim images in Dark mode" });
+    expect(slider).toBeVisible();
+    expect(slider).toHaveValue("30");
 
-    fireEvent.click(checkbox);
-    expect(checkbox).not.toBeChecked();
+    fireEvent.change(slider, { target: { value: "60" } });
+    expect(slider).toHaveValue("60");
     await waitFor(() => {
       expect(libraryCall).toHaveBeenLastCalledWith({
         method: "updateReaderFormatting",
-        patch: { dimImagesInDarkMode: false },
+        patch: { dimImagesInDarkMode: 60 },
       });
     });
+  });
+
+  it("places the slider at the bottom of E-Reader Appearance after mode and theme controls", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const theme = createReaderTheme("theme-reader-1", "Cozy Evening");
+    settings.appearance.readerTheme = { activeCustomThemeId: theme.id, customThemes: [theme] };
+    const { libraryCall } = renderSettingsWithFormatting(settings);
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    expandReaderAppearance();
+
+    const slider = screen.getByRole("slider", { name: "Dim images in Dark mode" });
+    const modeRow = screen.getByTestId("reader-appearance-row");
+    const customThemeModeRow = screen.getByTestId("reader-custom-theme-mode-row");
+    const presetRow = screen.getByTestId("reader-custom-preset-row");
+
+    for (const control of [modeRow, customThemeModeRow, presetRow]) {
+      expect(isRenderedAfter(slider, control)).toBe(true);
+    }
+  });
+
+  it("places the slider after the mode row when no custom Reader Themes exist", async () => {
+    const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    expandReaderAppearance();
+
+    const slider = screen.getByRole("slider", { name: "Dim images in Dark mode" });
+    const modeRow = screen.getByTestId("reader-appearance-row");
+    expect(isRenderedAfter(slider, modeRow)).toBe(true);
+    expect(screen.queryByTestId("reader-custom-theme-mode-row")).not.toBeInTheDocument();
   });
 
   it("shows the conditional Custom Theme selector and edit action for an active custom Reader Theme", async () => {
@@ -134,13 +172,24 @@ describe("reader theme settings basics", () => {
       activeCustomThemeId: first.id,
       customThemes: [first, second],
     };
-    const { onUpdateSettings } = renderSettingsWithFormatting(settings);
+    const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings);
     expandReaderAppearance();
 
     expect(screen.getByLabelText("Mode")).toHaveValue("system");
     expect(screen.getByTestId("reader-single-theme-override-note")).toHaveTextContent(
       "Single Theme overrides Light, Dark, and System.",
     );
+    const slider = screen.getByRole("slider", { name: "Dim images in Dark mode" });
+    expect(slider).toBeVisible();
+    expect(slider).toHaveValue("30");
+    fireEvent.change(slider, { target: { value: "35" } });
+    expect(slider).toHaveValue("35");
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenLastCalledWith({
+        method: "updateReaderFormatting",
+        patch: { dimImagesInDarkMode: 35 },
+      });
+    });
     const customThemeSelect = screen.getByLabelText("Custom Theme");
     expect(customThemeSelect.tagName).toBe("SELECT");
     expect(

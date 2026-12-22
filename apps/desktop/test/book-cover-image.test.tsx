@@ -14,11 +14,11 @@ import {
   restoreSystemDarkPreference,
 } from "./helpers/match-media-fixtures.js";
 
-const DARK_MODE_COVER_FILTER = "brightness(var(--tq-layout-image-dark-dim-brightness))";
+const DARK_MODE_COVER_FILTER = "brightness(0.7)";
 
 function settingsWith(
   overrides: Partial<Pick<AppSettings["general"], "theme">> & {
-    dimBookCoversInDarkMode?: boolean;
+    dimBookCoversInDarkMode?: number;
   },
 ): AppSettings {
   const settings = structuredClone(DEFAULT_APP_SETTINGS);
@@ -74,39 +74,41 @@ describe("BookCoverImage", () => {
     expect(image.style.filter).toBe("");
   });
 
-  it("dims covers in Dark mode when enabled and leaves them unchanged when disabled or in Light mode", () => {
-    const dark = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: true }));
+  it("dims covers in Dark mode by the persisted percentage and leaves them unchanged at 0% or in Light mode", () => {
+    const dark = renderCover(settingsWith({ theme: "dark" }));
     expect(dark.image.style.filter).toBe(DARK_MODE_COVER_FILTER);
     dark.unmount();
 
-    const darkDisabled = renderCover(
-      settingsWith({ theme: "dark", dimBookCoversInDarkMode: false }),
-    );
-    expect(darkDisabled.image.style.filter).toBe("");
-    darkDisabled.unmount();
+    const half = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: 50 }));
+    expect(half.image.style.filter).toBe("brightness(0.5)");
+    half.unmount();
 
-    const light = renderCover(settingsWith({ theme: "light", dimBookCoversInDarkMode: true }));
+    const full = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: 100 }));
+    expect(full.image.style.filter).toBe("brightness(0)");
+    full.unmount();
+
+    const darkUndimmed = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: 0 }));
+    expect(darkUndimmed.image.style.filter).toBe("");
+    darkUndimmed.unmount();
+
+    const light = renderCover(settingsWith({ theme: "light", dimBookCoversInDarkMode: 30 }));
     expect(light.image.style.filter).toBe("");
   });
 
   it("follows System mode's resolved scheme and custom Single Theme base modes", () => {
     installSystemDarkPreference(true);
-    const systemDark = renderCover(
-      settingsWith({ theme: "system", dimBookCoversInDarkMode: true }),
-    );
+    const systemDark = renderCover(settingsWith({ theme: "system" }));
     expect(systemDark.image.style.filter).toBe(DARK_MODE_COVER_FILTER);
     systemDark.unmount();
 
     installSystemDarkPreference(false);
-    const systemLight = renderCover(
-      settingsWith({ theme: "system", dimBookCoversInDarkMode: true }),
-    );
+    const systemLight = renderCover(settingsWith({ theme: "system" }));
     expect(systemLight.image.style.filter).toBe("");
     systemLight.unmount();
 
     const darkBaseSettings = settingsWith({
       theme: "light",
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
     const darkBaseTheme = createCustomTheme("theme-dark", "Night", { baseMode: "dark" });
     darkBaseSettings.appearance.appTheme = {
@@ -119,7 +121,7 @@ describe("BookCoverImage", () => {
 
     const lightBaseSettings = settingsWith({
       theme: "dark",
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
     const lightBaseTheme = createCustomTheme("theme-light", "Day", { baseMode: "light" });
     lightBaseSettings.appearance.appTheme = {
@@ -131,14 +133,14 @@ describe("BookCoverImage", () => {
   });
 
   it("keeps tiny covers dimmed while preserving caller styles", () => {
-    const { image } = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: true }), {
+    const { image } = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: 50 }), {
       style: { opacity: 0.5 },
     });
     Object.defineProperty(image, "naturalWidth", { configurable: true, value: 50 });
     Object.defineProperty(image, "naturalHeight", { configurable: true, value: 70 });
     fireEvent.load(image);
 
-    expect(image.style.filter).toBe(DARK_MODE_COVER_FILTER);
+    expect(image.style.filter).toBe("brightness(0.5)");
     expect(image.style.opacity).toBe("0.5");
   });
 });

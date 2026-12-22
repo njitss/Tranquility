@@ -168,7 +168,7 @@ describe("SettingsStore", () => {
     expect(store.get().appearance).toEqual({
       appTheme: { activeCustomThemeId: null, customThemes: [] },
       readerTheme: { activeCustomThemeId: null, customThemes: [] },
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
 
     const listener = vi.fn();
@@ -212,23 +212,23 @@ describe("SettingsStore", () => {
     expect(reloaded.get().appearance).toEqual({
       appTheme,
       readerTheme,
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
   });
 
-  it("persists the dark-mode cover dimming preference and defaults legacy or malformed stored values safely", () => {
+  it("persists the dark-mode cover dimming percentage and migrates legacy or malformed stored values", () => {
     const dir = makeTempDir();
     const store = new SettingsStore({ storageDir: dir });
-    expect(store.get().appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(store.get().appearance.dimBookCoversInDarkMode).toBe(30);
 
-    store.update({ appearance: { dimBookCoversInDarkMode: false } });
+    store.update({ appearance: { dimBookCoversInDarkMode: 45 } });
     store.update({
       appearance: {
         appTheme: { activeCustomThemeId: null, customThemes: [] },
       },
     });
     expect(new SettingsStore({ storageDir: dir }).get().appearance.dimBookCoversInDarkMode).toBe(
-      false,
+      45,
     );
 
     const legacyDir = makeTempDir();
@@ -244,7 +244,29 @@ describe("SettingsStore", () => {
       "utf-8",
     );
     const legacy = new SettingsStore({ storageDir: legacyDir });
-    expect(legacy.get().appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(legacy.get().appearance.dimBookCoversInDarkMode).toBe(30);
+
+    for (const [stored, expected] of [
+      [true, 30],
+      [false, 0],
+    ] as const) {
+      const legacyBooleanDir = makeTempDir();
+      writeFileSync(
+        join(legacyBooleanDir, "settings.json"),
+        JSON.stringify({
+          general: { theme: "dark" },
+          appearance: {
+            appTheme: { activeCustomThemeId: null, customThemes: [] },
+            readerTheme: { activeCustomThemeId: null, customThemes: [] },
+            dimBookCoversInDarkMode: stored,
+          },
+        }),
+        "utf-8",
+      );
+      const migrated = new SettingsStore({ storageDir: legacyBooleanDir });
+      expect(migrated.get().appearance.dimBookCoversInDarkMode).toBe(expected);
+      expect(readdirSync(legacyBooleanDir)).toEqual(["settings.json"]);
+    }
 
     const malformedDir = makeTempDir();
     writeFileSync(
@@ -259,11 +281,30 @@ describe("SettingsStore", () => {
       "utf-8",
     );
     const malformed = new SettingsStore({ storageDir: malformedDir });
-    expect(malformed.get().appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(malformed.get().appearance.dimBookCoversInDarkMode).toBe(30);
     expect(
       JSON.parse(readFileSync(join(malformedDir, "settings.json"), "utf-8")).appearance
         .dimBookCoversInDarkMode,
-    ).toBe(true);
+    ).toBe(30);
+
+    const outOfRangeDir = makeTempDir();
+    writeFileSync(
+      join(outOfRangeDir, "settings.json"),
+      JSON.stringify({
+        appearance: {
+          appTheme: { activeCustomThemeId: null, customThemes: [] },
+          readerTheme: { activeCustomThemeId: null, customThemes: [] },
+          dimBookCoversInDarkMode: 150,
+        },
+      }),
+      "utf-8",
+    );
+    const outOfRange = new SettingsStore({ storageDir: outOfRangeDir });
+    expect(outOfRange.get().appearance.dimBookCoversInDarkMode).toBe(30);
+    expect(
+      JSON.parse(readFileSync(join(outOfRangeDir, "settings.json"), "utf-8")).appearance
+        .dimBookCoversInDarkMode,
+    ).toBe(30);
   });
 
   it("rejects invalid appearance updates without changing stored settings", () => {
@@ -309,6 +350,8 @@ describe("SettingsStore", () => {
           },
         },
       },
+      { appearance: { dimBookCoversInDarkMode: 101 } },
+      { appearance: { dimBookCoversInDarkMode: "yes" } },
     ]) {
       expect(() => store.update(patch)).toThrow();
     }
@@ -354,7 +397,7 @@ describe("SettingsStore", () => {
     expect(store.get().appearance).toEqual({
       appTheme,
       readerTheme,
-      dimBookCoversInDarkMode: true,
+      dimBookCoversInDarkMode: 30,
     });
   });
 

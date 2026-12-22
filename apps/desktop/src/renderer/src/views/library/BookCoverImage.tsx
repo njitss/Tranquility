@@ -1,9 +1,9 @@
 import { cn } from "@tranquility/design-system";
+import { getImageDimmingBrightnessFactor } from "@tranquility/shared";
 import { type ImgHTMLAttributes, useEffect, useState } from "react";
 import { useOptionalAppTheme } from "../../components/ThemeProvider.js";
 
 export const TINY_COVER_MAX_EDGE_PX = 96;
-const DARK_MODE_COVER_FILTER = "brightness(var(--tq-layout-image-dark-dim-brightness))";
 
 export function shouldContainTinyCoverImage(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -37,8 +37,11 @@ export function BookCoverImage({
   }, [src]);
 
   const contain = fit.src === src && fit.contain;
-  const dimCover =
-    appTheme?.dimBookCoversInDarkMode === true && appTheme.resolvedAppTheme.scheme === "dark";
+  const dimPercent = appTheme?.dimBookCoversInDarkMode ?? 0;
+  const dimCover = appTheme?.resolvedAppTheme.scheme === "dark" && dimPercent > 0;
+  const coverFilter = dimCover
+    ? `brightness(${getImageDimmingBrightnessFactor(dimPercent)})`
+    : undefined;
 
   return (
     <img
@@ -47,7 +50,7 @@ export function BookCoverImage({
       alt={alt}
       style={{
         ...style,
-        ...(dimCover ? { filter: DARK_MODE_COVER_FILTER } : {}),
+        ...(coverFilter ? { filter: coverFilter } : {}),
       }}
       onLoad={(event) => {
         setFit({

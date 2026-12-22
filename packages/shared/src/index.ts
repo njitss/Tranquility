@@ -5,6 +5,7 @@ export * from "./color.js";
 export * from "./dictation.js";
 export * from "./dictation-protocol.js";
 export * from "./highlight-palette.js";
+export * from "./image-dimming.js";
 export * from "./ipc.js";
 export * from "./library-seed.js";
 export * from "./library.js";

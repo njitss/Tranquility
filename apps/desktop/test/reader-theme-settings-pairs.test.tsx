@@ -634,6 +634,7 @@ describe("reader theme settings pairs", () => {
       fireEvent.change(search, { target: { value: query } });
       expect(screen.getByTestId("appearance-section")).toBeVisible();
       expect(screen.getByLabelText("Mode")).toBeVisible();
+      expect(screen.getByRole("slider", { name: "Dim images in Dark mode" })).toBeVisible();
       expect(screen.getByRole("button", { name: "E-Reader Appearance" })).toHaveAttribute(
         "aria-expanded",
         "true",

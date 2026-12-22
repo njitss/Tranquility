@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_IMAGE_DIMMING_PERCENT, ImageDimmingPercentSchema } from "./image-dimming.js";
 
 export const HexColorSchema = z
   .string()
@@ -179,7 +180,7 @@ export const AppearanceSettingsSchema = z
   .object({
     appTheme: AppThemeLibrarySchema.default({}),
     readerTheme: ReaderThemeLibrarySchema.default({}),
-    dimBookCoversInDarkMode: z.boolean().default(true),
+    dimBookCoversInDarkMode: ImageDimmingPercentSchema,
   })
   .strict()
   .default({});
@@ -192,7 +193,7 @@ export const PartialAppearanceSettingsSchema = z
   .object({
     appTheme: CompleteAppThemeLibrarySchema.optional(),
     readerTheme: CompleteReaderThemeLibrarySchema.optional(),
-    dimBookCoversInDarkMode: z.boolean().optional(),
+    dimBookCoversInDarkMode: ImageDimmingPercentSchema.optional(),
   })
   .strict()
   .transform(stripUndefined);
@@ -325,7 +326,7 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
   const defaults = (): AppearanceSettings => ({
     appTheme: createDefaultAppThemeLibrary(),
     readerTheme: createDefaultReaderThemeLibrary(),
-    dimBookCoversInDarkMode: true,
+    dimBookCoversInDarkMode: DEFAULT_IMAGE_DIMMING_PERCENT,
   });
 
   if (raw === undefined) {
@@ -342,10 +343,11 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
   let repaired = hasUnknownKeys;
 
   const rawDimBookCovers = rawRecord.dimBookCoversInDarkMode;
-  let dimBookCoversInDarkMode = true;
+  let dimBookCoversInDarkMode = DEFAULT_IMAGE_DIMMING_PERCENT;
   if (rawDimBookCovers !== undefined) {
-    if (typeof rawDimBookCovers === "boolean") {
-      dimBookCoversInDarkMode = rawDimBookCovers;
+    const parsedDim = ImageDimmingPercentSchema.safeParse(rawDimBookCovers);
+    if (parsedDim.success) {
+      dimBookCoversInDarkMode = parsedDim.data;
     } else {
       repaired = true;
     }
