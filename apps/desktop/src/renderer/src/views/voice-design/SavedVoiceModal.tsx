@@ -1,8 +1,11 @@
 import {
   Badge,
   Button,
+  Check,
+  Download,
   Field,
   FieldLabel,
+  Headphones,
   Icon,
   IconButton,
   Input,
@@ -10,9 +13,11 @@ import {
   Pause,
   PenLine,
   Play,
+  Save,
   Select,
   Text,
   Textarea,
+  Trash2,
   VoiceOrb,
   X,
   cn,
@@ -25,6 +30,10 @@ import {
 } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { playWavBytes } from "../../lib/wav-encoder.js";
+import {
+  type VoiceTransferFeedback,
+  VoiceTransferFeedbackNotice,
+} from "./VoiceTransferFeedbackNotice.js";
 import {
   VOICE_LANGUAGE_OPTIONS,
   WaveformBars,
@@ -40,10 +49,12 @@ import {
 export interface SavedVoiceModalProps {
   voice: CustomVoice | null;
   modelAvailability: CustomVoiceModelAvailability | null;
+  feedback: VoiceTransferFeedback | null;
   open: boolean;
   isActive: boolean;
   onClose: () => void;
   onActivate: (voice: CustomVoice) => Promise<void> | void;
+  onExport: (voice: CustomVoice) => void;
   onUpdate: (patch: UpdateCustomVoiceRequest) => Promise<void>;
   onDelete: (voiceId: string) => Promise<void>;
   onLoadAudio: (voiceId: string) => Promise<Uint8Array>;
@@ -55,10 +66,12 @@ export interface SavedVoiceModalProps {
 export function SavedVoiceModal({
   voice,
   modelAvailability,
+  feedback,
   open,
   isActive,
   onClose,
   onActivate,
+  onExport,
   onUpdate,
   onDelete,
   onLoadAudio,
@@ -316,61 +329,79 @@ export function SavedVoiceModal({
             </Text>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
-            <div className="flex items-center gap-1.5">
+          <VoiceTransferFeedbackNotice feedback={feedback} />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
+            <div className="flex flex-wrap items-center gap-1">
               <Button
-                variant="primary"
+                variant="utility"
                 size="sm"
                 disabled={isActive}
                 onClick={() => void handleActivate()}
-                className="rounded-control px-3 py-1.5 text-ui-sm leading-tight font-semibold"
+                className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-semibold text-primary hover:bg-surface-container hover:text-primary"
               >
-                {isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}
+                <Icon icon={isActive ? Check : Headphones} size="xs" />
+                <span>{isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}</span>
               </Button>
               {confirmDelete ? (
                 <>
                   <Button
-                    variant="danger"
+                    variant="utility"
                     size="sm"
                     disabled={deleting}
                     onClick={() => void handleDelete()}
-                    className="rounded-control px-2.5 py-1.5 text-ui-sm leading-tight"
+                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium text-error hover:bg-error/10 hover:text-error"
                   >
-                    {deleting ? "Discarding…" : "Confirm Discard"}
+                    <Icon icon={Trash2} size="xs" />
+                    <span>{deleting ? "Discarding…" : "Confirm Discard"}</span>
                   </Button>
                   <Button
                     variant="utility"
                     size="sm"
                     disabled={deleting}
                     onClick={() => setConfirmDelete(false)}
-                    className="rounded-control px-2 py-1.5 text-ui-sm leading-tight"
+                    className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium"
                   >
-                    Cancel
+                    <Icon icon={X} size="xs" />
+                    <span>Cancel</span>
                   </Button>
                 </>
               ) : (
                 <Button
-                  size="unstyled"
                   variant="utility"
-                  type="button"
+                  size="sm"
+                  disabled={deleting}
                   onClick={() => setConfirmDelete(true)}
-                  className="px-2.5 py-1.5 rounded-control bg-transparent border border-outline-variant/80 text-error hover:bg-error/10 font-label text-label-md leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium text-error hover:bg-error/10 hover:text-error"
                 >
-                  Discard
+                  <Icon icon={Trash2} size="xs" />
+                  <span>Discard</span>
                 </Button>
               )}
             </div>
 
-            <IconButton
-              variant="ghost"
-              size="md"
-              type="button"
-              aria-label="Edit voice"
-              onClick={() => setEditing(true)}
-              className="bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
-            >
-              <Icon icon={PenLine} size="sm" />
-            </IconButton>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="utility"
+                size="sm"
+                onClick={() => onExport(voice)}
+                aria-label={`Export “${voice.name}”`}
+                className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium"
+              >
+                <Icon icon={Download} size="xs" />
+                <span>Export</span>
+              </Button>
+              <IconButton
+                variant="ghost"
+                size="md"
+                type="button"
+                aria-label="Edit voice"
+                onClick={() => setEditing(true)}
+                className="bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+              >
+                <Icon icon={PenLine} size="sm" />
+              </IconButton>
+            </div>
           </div>
         </>
       ) : (
@@ -497,18 +528,20 @@ export function SavedVoiceModal({
                 setEditing(false);
                 setErrorMessage(null);
               }}
-              className="rounded-control"
+              className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-medium"
             >
-              Cancel
+              <Icon icon={X} size="xs" />
+              <span>Cancel</span>
             </Button>
             <Button
-              variant="primary"
+              variant="utility"
               size="sm"
               disabled={saving || !name.trim()}
               onClick={() => void handleSave()}
-              className="rounded-control px-3 py-1.5 text-ui-sm leading-tight font-semibold"
+              className="gap-1 rounded-control px-2.5 py-1.5 text-ui-sm leading-tight font-semibold text-primary hover:bg-surface-container hover:text-primary"
             >
-              {saving ? "Saving…" : "Save Changes"}
+              <Icon icon={Save} size="xs" />
+              <span>{saving ? "Saving…" : "Save Changes"}</span>
             </Button>
           </div>
         </>

@@ -30,7 +30,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     restoreAudioEnvironment();
   });
 
-  it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
+  it("renders the Saved Voices section, View mode modal, Edit toggle, and Discard flow", async () => {
     const voice = createTestCustomVoice();
     const listCustomVoices = vi.fn().mockResolvedValue([voice]);
     const updateCustomVoice = vi
@@ -58,10 +58,15 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     );
 
     const savedSection = screen.getByTestId("saved-voices-section");
-    expect(within(savedSection).getByRole("button", { name: "SAVED VOICES" })).toHaveAttribute(
+    expect(within(savedSection).getByRole("button", { name: "Saved Voices" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
+    expect(
+      within(savedSection)
+        .getByRole("button", { name: "Import Voice" })
+        .querySelector("svg.lucide-upload"),
+    ).not.toBeNull();
 
     const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     expect(within(card).getByText("English")).toBeInTheDocument();
@@ -73,6 +78,26 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     expect(within(dialog).getByText(/Designed · English · 24 kHz · 00:07/i)).toBeInTheDocument();
     expect(within(dialog).getByText("Warm British studio voice")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Name")).toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: /Use in Read-Aloud/i })
+        .querySelector("svg.lucide-headphones"),
+    ).not.toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: /^Discard$/i })
+        .querySelector("svg.lucide-trash-2"),
+    ).not.toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Export “Calm Clara”" })
+        .querySelector("svg.lucide-download"),
+    ).not.toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Edit voice" })
+        .querySelector("svg.lucide-pen-line"),
+    ).not.toBeNull();
 
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
@@ -970,8 +995,11 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     const syncedCard = await screen.findByRole("group", {
       name: "Synced Voice Custom Voice",
     });
+    expect(within(syncedCard).queryByRole("button", { name: /^Export / })).toBeNull();
+    fireEvent.click(within(syncedCard).getByRole("button", { name: /^Synced Voice\b/i }));
+    const syncedDialog = await screen.findByRole("dialog");
     expect(
-      within(syncedCard).getByRole("button", { name: "Export “Synced Voice”" }),
+      within(syncedDialog).getByRole("button", { name: "Export “Synced Voice”" }),
     ).toBeInTheDocument();
     expect(listCustomVoices).toHaveBeenCalledTimes(2);
   });

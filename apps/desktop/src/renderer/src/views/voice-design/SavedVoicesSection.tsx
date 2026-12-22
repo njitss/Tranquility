@@ -1,24 +1,26 @@
 import {
   Badge,
   Button,
+  Card,
   ChevronDown,
   ChevronRight,
   Icon,
-  Text,
+  Upload,
   VoiceOrb,
+  Volume2,
 } from "@tranquility/design-system";
 import type { CustomVoice } from "@tranquility/shared";
+import { useId } from "react";
+import {
+  type VoiceTransferFeedback,
+  VoiceTransferFeedbackNotice,
+} from "./VoiceTransferFeedbackNotice.js";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
 import {
   type CustomVoiceModelAvailability,
   formatCustomVoiceProvenance,
   isCustomVoiceModelInstalled,
 } from "./provenance.js";
-
-export interface VoiceTransferFeedback {
-  readonly tone: "status" | "error";
-  readonly messages: readonly string[];
-}
 
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
@@ -27,7 +29,6 @@ export interface SavedVoicesSectionProps {
   onToggle: () => void;
   isVoiceActive: (voice: CustomVoice) => boolean;
   onSelectVoice: (voice: CustomVoice) => void;
-  onExportVoice: (voice: CustomVoice) => void;
   onImportVoice: () => void;
   importing: boolean;
   feedback: VoiceTransferFeedback | null;
@@ -40,34 +41,47 @@ export function SavedVoicesSection({
   onToggle,
   isVoiceActive,
   onSelectVoice,
-  onExportVoice,
   onImportVoice,
   importing,
   feedback,
 }: SavedVoicesSectionProps) {
+  const baseId = useId();
+  const triggerId = `${baseId}-trigger`;
+  const panelId = `${baseId}-panel`;
+
   return (
-    <section
+    <Card
+      as="section"
+      variant="shell"
       aria-label="Saved Voices"
       data-testid="saved-voices-section"
-      className="flex flex-col gap-1.5"
+      className="p-gutter-md flex flex-col gap-gutter-sm"
     >
-      <div className="flex items-center justify-between gap-gutter-sm">
+      <div className="flex items-center justify-between gap-2">
         <Button
           size="unstyled"
           variant="utility"
+          id={triggerId}
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          aria-controls="saved-voices-grid"
-          className="flex-1 px-1 py-0.5 flex items-center justify-between gap-gutter-sm text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+          aria-controls={panelId}
+          className="flex-1 min-w-0 rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-container transition-colors duration-state-change cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary"
         >
-          <span className="font-label text-label-md leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
-            SAVED VOICES
+          <span className="flex items-center gap-2 min-w-0">
+            <Icon
+              icon={Volume2}
+              size="md"
+              className="text-on-surface-variant group-hover:text-primary transition-colors duration-state-change shrink-0"
+            />
+            <span className="font-label text-label-lg leading-snug font-semibold text-on-surface truncate">
+              Saved Voices
+            </span>
           </span>
           <Icon
             icon={open ? ChevronDown : ChevronRight}
             size="sm"
-            className="text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change"
+            className="text-on-surface-variant shrink-0"
           />
         </Button>
         <Button
@@ -77,30 +91,21 @@ export function SavedVoicesSection({
           onClick={onImportVoice}
           disabled={importing}
           aria-label="Import Voice"
-          className="shrink-0 rounded-control px-2 py-1 font-label text-label-md leading-tight"
+          className="shrink-0 gap-1 rounded-control px-2 py-1 font-label text-label-md leading-tight font-medium"
         >
-          Import Voice
+          <Icon icon={Upload} size="xs" />
+          <span>Import Voice</span>
         </Button>
       </div>
 
-      {feedback && feedback.messages.length > 0 ? (
-        <div
-          role={feedback.tone === "error" ? "alert" : "status"}
-          className="mb-1.5 flex flex-col gap-1"
-        >
-          {feedback.messages.map((message, index) => (
-            <Text
-              key={`${index}-${message}`}
-              variant="ui-sm"
-              tone={feedback.tone === "error" ? "error" : "muted"}
-            >
-              {message}
-            </Text>
-          ))}
-        </div>
-      ) : null}
+      <VoiceTransferFeedbackNotice feedback={feedback} className="mb-1.5 flex flex-col gap-1" />
 
-      <div id="saved-voices-grid" hidden={!open}>
+      <div
+        id={panelId}
+        aria-labelledby={triggerId}
+        hidden={!open}
+        className="flex flex-col gap-gutter-sm px-0.5 pt-1"
+      >
         {voices.length === 0 ? (
           <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
             No saved Custom Voices yet.
@@ -116,14 +121,13 @@ export function SavedVoicesSection({
                   modelAvailability={modelAvailability}
                   active={active}
                   onSelect={() => onSelectVoice(voice)}
-                  onExport={() => onExportVoice(voice)}
                 />
               );
             })}
           </div>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -132,7 +136,6 @@ export interface SavedVoiceCardProps {
   modelAvailability: CustomVoiceModelAvailability | null;
   active: boolean;
   onSelect: () => void;
-  onExport: () => void;
 }
 
 export function SavedVoiceCard({
@@ -140,7 +143,6 @@ export function SavedVoiceCard({
   modelAvailability,
   active,
   onSelect,
-  onExport,
 }: SavedVoiceCardProps) {
   const modelMissing = isCustomVoiceModelInstalled(voice.createdWith, modelAvailability) === false;
   return (
@@ -193,16 +195,6 @@ export function SavedVoiceCard({
             </Badge>
           ) : null}
         </div>
-      </Button>
-      <Button
-        size="unstyled"
-        variant="utility"
-        type="button"
-        onClick={onExport}
-        aria-label={`Export “${voice.name}”`}
-        className="shrink-0 rounded-control px-2 py-1 font-label text-label-md leading-tight"
-      >
-        Export
       </Button>
     </div>
   );
