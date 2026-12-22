@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen, waitFor } from "@testing-library/react";
+import { tokens } from "@tranquility/design-system";
 import { DEFAULT_READER_FORMATTING, type ReaderFormatting } from "@tranquility/shared";
 import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +18,9 @@ import {
   type FoliateReaderHandle,
   TRANSIENT_READ_ALOUD_KEY,
 } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
-import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
+import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
+
+const DARK_IMAGE_DIM_FILTER_RULE = `filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;`;
 
 const transientAddCalls: Array<{
   key: string;
@@ -207,7 +210,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
     await waitFor(() => {
       const css = view.styles.at(-1) ?? "";
       expect(css).toContain("img, svg image {");
-      expect(css).toContain("filter: brightness(0.7) !important;");
+      expect(css).toContain(DARK_IMAGE_DIM_FILTER_RULE);
     });
 
     rerender(renderCanvas({ ...DEFAULT_READER_FORMATTING, dimImagesInDarkMode: false }, "dark"));
@@ -222,20 +225,17 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
   });
 
   it("composes the Page Brightness canvas filter with dark-mode EPUB image dimming", async () => {
-    const repository = createTestLibraryRepository();
-    const seedBook = (await repository.listBooks())[0];
+    const seedBook = TEST_BOOKS[0];
     if (!seedBook) {
       throw new Error("Expected seed book");
     }
     const epubBook = {
-      ...seedBook,
+      ...structuredClone(seedBook),
       id: "book-image-dimming-epub",
       title: "Image Dimming EPUB",
       epubSha256: "d".repeat(64),
     };
-    const originalGetBook = repository.getBook.bind(repository);
-    repository.getBook = async (id: string) =>
-      id === epubBook.id ? epubBook : originalGetBook(id);
+    const repository = createTestLibraryRepository({ books: [epubBook] });
     await repository.updateReaderFormatting({
       surfaceTheme: "obsidian",
       matchSystemTheme: false,
@@ -254,7 +254,7 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
       return element as FakeFoliateView;
     });
     await waitFor(() => {
-      expect(view.styles.at(-1) ?? "").toContain("filter: brightness(0.7) !important;");
+      expect(view.styles.at(-1) ?? "").toContain(DARK_IMAGE_DIM_FILTER_RULE);
     });
   });
 

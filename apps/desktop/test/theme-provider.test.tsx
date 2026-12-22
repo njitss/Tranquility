@@ -2,8 +2,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, useAppTheme } from "../src/renderer/src/components/ThemeProvider.js";
+import {
+  installSystemDarkPreference,
+  restoreSystemDarkPreference,
+} from "./helpers/match-media-fixtures.js";
 
 function ThemeProbe() {
   const { currentTheme, systemPrefersDark, resolvedAppTheme } = useAppTheme();
@@ -27,34 +31,15 @@ function DimmingProbe() {
 }
 
 describe("ThemeProvider", () => {
-  const originalMatchMedia = window.matchMedia;
-
   afterEach(() => {
     cleanup();
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: originalMatchMedia,
-    });
+    restoreSystemDarkPreference();
   });
 
   it("resolves system, light, and dark modes and synchronizes the document root across consumers", () => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: vi.fn((query: string) => ({
-        matches: query === "(prefers-color-scheme: dark)",
-        media: query,
-        onchange: null,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      })),
-    });
+    installSystemDarkPreference(true);
 
     const { rerender } = render(
       <ThemeProvider settings={settingsWithTheme("system")}>{() => <ThemeProbe />}</ThemeProvider>,

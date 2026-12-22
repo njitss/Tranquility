@@ -166,7 +166,11 @@ describe("Library domain schemas", () => {
 
     await expect(repo.updateReaderFormatting({ brightness: 25 })).rejects.toThrow();
     await expect(repo.updateReaderFormatting({ alignment: "justify" as never })).rejects.toThrow();
+    await expect(
+      repo.updateReaderFormatting({ dimImagesInDarkMode: "yes" as never }),
+    ).rejects.toThrow();
     expect(() => ReaderFormattingSchema.parse({ lineHeight: 2.5 })).toThrow();
+    expect(ReaderFormattingSchema.safeParse({ dimImagesInDarkMode: "yes" }).success).toBe(false);
 
     // Legacy persisted formatting JSON without alignment/zenMode parses with defaults
     const legacy = ReaderFormattingSchema.parse({

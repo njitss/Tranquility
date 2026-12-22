@@ -2,7 +2,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
-import { renderSettings } from "./helpers/appearance-settings-fixtures.js";
+import { createCustomTheme, renderSettings } from "./helpers/appearance-settings-fixtures.js";
 
 const COVER_DIMMING_LABEL = "Dim book covers in Dark mode";
 
@@ -50,25 +50,25 @@ describe("appearance settings cover dimming", () => {
       "custom Single Theme",
       (settings: AppSettings) => {
         settings.general.theme = "dark";
+        const theme = createCustomTheme("theme-app-1", "Cozy Evening", { baseMode: "dark" });
         settings.appearance.appTheme = {
-          activeCustomThemeId: "theme-app-1",
+          activeCustomThemeId: theme.id,
           selectionMode: "single",
-          customThemes: [{ id: "theme-app-1", name: "Cozy Evening", baseMode: "dark", colors: {} }],
+          customThemes: [theme],
         };
       },
     ],
     [
       "custom Light & Dark pair",
       (settings: AppSettings) => {
+        const day = createCustomTheme("theme-app-day", "Day", { baseMode: "light" });
+        const night = createCustomTheme("theme-app-night", "Night", { baseMode: "dark" });
         settings.appearance.appTheme = {
           activeCustomThemeId: null,
           selectionMode: "pair",
-          lightCustomThemeId: "theme-app-day",
-          darkCustomThemeId: "theme-app-night",
-          customThemes: [
-            { id: "theme-app-day", name: "Day", baseMode: "light", colors: {} },
-            { id: "theme-app-night", name: "Night", baseMode: "dark", colors: {} },
-          ],
+          lightCustomThemeId: day.id,
+          darkCustomThemeId: night.id,
+          customThemes: [day, night],
         };
       },
     ],

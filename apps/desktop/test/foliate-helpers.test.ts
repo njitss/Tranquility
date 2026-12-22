@@ -1,4 +1,4 @@
-import { resolveReaderTheme } from "@tranquility/design-system";
+import { resolveReaderTheme, tokens } from "@tranquility/design-system";
 import type { HighlightPaletteEntry, ReaderFormatting } from "@tranquility/shared";
 import {
   DEFAULT_READER_FORMATTING,
@@ -76,7 +76,9 @@ describe("foliate-helpers", () => {
 
     const darkCss = buildFoliateStyles(checked, "dark");
     expect(darkCss).toContain("img, svg image {");
-    expect(darkCss).toContain("filter: brightness(0.7) !important;");
+    expect(darkCss).toContain(
+      `filter: brightness(${tokens.layout.image["dark-dim-brightness"]}) !important;`,
+    );
 
     expect(buildFoliateStyles(unchecked, "dark")).not.toContain("filter: brightness");
     expect(buildFoliateStyles(checked, "light")).not.toContain("filter: brightness");

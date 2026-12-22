@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -68,7 +68,7 @@ describe("ReaderFormattingPopover", () => {
     expect(within(dialog).queryByText("Dim images in Dark mode")).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: /Reset to Defaults/i }));
-    await waitFor(async () => {
+    await vi.waitFor(async () => {
       expect((await repository.getReaderFormatting()).dimImagesInDarkMode).toBe(true);
     });
   });

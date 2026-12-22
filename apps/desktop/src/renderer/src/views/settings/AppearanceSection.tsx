@@ -656,7 +656,7 @@ export function AppearanceSection({
                   </div>
                 </div>
 
-                <div data-testid="app-cover-dimming-row" className="flex items-center">
+                <div className="flex items-center">
                   <Checkbox
                     id="app-cover-dimming"
                     label="Dim book covers in Dark mode"
@@ -1030,10 +1030,7 @@ export function AppearanceSection({
                       )}
                     </>
                   ) : null}
-                  <div
-                    data-testid="reader-dim-images-row"
-                    className="flex items-center justify-between gap-3"
-                  >
+                  <div className="flex items-center justify-between gap-3">
                     <Checkbox
                       id="reader-dim-images-dark-mode"
                       label="Dim images in Dark mode"

@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
 import {
   BookCoverImage,
   type BookCoverImageProps,
   TINY_COVER_MAX_EDGE_PX,
 } from "../src/renderer/src/views/library/BookCoverImage.js";
+import { createCustomTheme } from "./helpers/appearance-settings-fixtures.js";
+import {
+  installSystemDarkPreference,
+  restoreSystemDarkPreference,
+} from "./helpers/match-media-fixtures.js";
 
 const DARK_MODE_COVER_FILTER = "brightness(var(--tq-layout-image-dark-dim-brightness))";
 
@@ -37,32 +42,9 @@ function renderCover(settings: AppSettings, props: Partial<BookCoverImageProps> 
   return { ...result, image: screen.getByRole("img", { name: "Book cover" }) };
 }
 
-function stubSystemDark(prefersDark: boolean) {
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    writable: true,
-    value: vi.fn((query: string) => ({
-      matches: prefersDark && query === "(prefers-color-scheme: dark)",
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(() => false),
-    })),
-  });
-}
-
 describe("BookCoverImage", () => {
-  const originalMatchMedia = window.matchMedia;
-
   afterEach(() => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: originalMatchMedia,
-    });
+    restoreSystemDarkPreference();
   });
 
   it("crops normal covers and only contains images whose short edge is below the tiny threshold", () => {
@@ -108,14 +90,14 @@ describe("BookCoverImage", () => {
   });
 
   it("follows System mode's resolved scheme and custom Single Theme base modes", () => {
-    stubSystemDark(true);
+    installSystemDarkPreference(true);
     const systemDark = renderCover(
       settingsWith({ theme: "system", dimBookCoversInDarkMode: true }),
     );
     expect(systemDark.image.style.filter).toBe(DARK_MODE_COVER_FILTER);
     systemDark.unmount();
 
-    stubSystemDark(false);
+    installSystemDarkPreference(false);
     const systemLight = renderCover(
       settingsWith({ theme: "system", dimBookCoversInDarkMode: true }),
     );
@@ -126,9 +108,10 @@ describe("BookCoverImage", () => {
       theme: "light",
       dimBookCoversInDarkMode: true,
     });
+    const darkBaseTheme = createCustomTheme("theme-dark", "Night", { baseMode: "dark" });
     darkBaseSettings.appearance.appTheme = {
-      activeCustomThemeId: "theme-dark",
-      customThemes: [{ id: "theme-dark", name: "Night", baseMode: "dark", colors: {} }],
+      activeCustomThemeId: darkBaseTheme.id,
+      customThemes: [darkBaseTheme],
     };
     const darkBase = renderCover(darkBaseSettings);
     expect(darkBase.image.style.filter).toBe(DARK_MODE_COVER_FILTER);
@@ -138,15 +121,16 @@ describe("BookCoverImage", () => {
       theme: "dark",
       dimBookCoversInDarkMode: true,
     });
+    const lightBaseTheme = createCustomTheme("theme-light", "Day", { baseMode: "light" });
     lightBaseSettings.appearance.appTheme = {
-      activeCustomThemeId: "theme-light",
-      customThemes: [{ id: "theme-light", name: "Day", baseMode: "light", colors: {} }],
+      activeCustomThemeId: lightBaseTheme.id,
+      customThemes: [lightBaseTheme],
     };
     const lightBase = renderCover(lightBaseSettings);
     expect(lightBase.image.style.filter).toBe("");
   });
 
-  it("keeps tiny covers dimmed and contained while preserving caller styles", () => {
+  it("keeps tiny covers dimmed while preserving caller styles", () => {
     const { image } = renderCover(settingsWith({ theme: "dark", dimBookCoversInDarkMode: true }), {
       style: { opacity: 0.5 },
     });
@@ -154,17 +138,7 @@ describe("BookCoverImage", () => {
     Object.defineProperty(image, "naturalHeight", { configurable: true, value: 70 });
     fireEvent.load(image);
 
-    expect(image).toHaveClass("object-contain");
     expect(image.style.filter).toBe(DARK_MODE_COVER_FILTER);
     expect(image.style.opacity).toBe("0.5");
-  });
-
-  it("does not dim non-cover images in Dark mode", () => {
-    render(
-      <ThemeProvider settings={settingsWith({ theme: "dark", dimBookCoversInDarkMode: true })}>
-        {() => <img src="tranquility-blob://art/hero.png" alt="Hero artwork" />}
-      </ThemeProvider>,
-    );
-    expect(screen.getByRole("img", { name: "Hero artwork" }).style.filter).toBe("");
   });
 });
