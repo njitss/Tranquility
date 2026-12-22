@@ -1,7 +1,9 @@
 import { cn } from "@tranquility/design-system";
 import { type ImgHTMLAttributes, useEffect, useState } from "react";
+import { useOptionalAppTheme } from "../../components/ThemeProvider.js";
 
 export const TINY_COVER_MAX_EDGE_PX = 96;
+const DARK_MODE_COVER_FILTER = "brightness(var(--tq-layout-image-dark-dim-brightness))";
 
 export function shouldContainTinyCoverImage(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -19,20 +21,34 @@ export type BookCoverImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src
  * Book cover image that fills its frame with cropping unless the source is extremely small,
  * in which case the whole image is centered over the Book cover tone.
  */
-export function BookCoverImage({ src, alt, className, onLoad, ...props }: BookCoverImageProps) {
+export function BookCoverImage({
+  src,
+  alt,
+  className,
+  style,
+  onLoad,
+  ...props
+}: BookCoverImageProps) {
   const [fit, setFit] = useState<{ src: string; contain: boolean }>({ src, contain: false });
+  const appTheme = useOptionalAppTheme();
 
   useEffect(() => {
     setFit((prev) => (prev.src === src ? prev : { src, contain: false }));
   }, [src]);
 
   const contain = fit.src === src && fit.contain;
+  const dimCover =
+    appTheme?.dimBookCoversInDarkMode === true && appTheme.resolvedAppTheme.scheme === "dark";
 
   return (
     <img
       {...props}
       src={src}
       alt={alt}
+      style={{
+        ...style,
+        ...(dimCover ? { filter: DARK_MODE_COVER_FILTER } : {}),
+      }}
       onLoad={(event) => {
         setFit({
           src,

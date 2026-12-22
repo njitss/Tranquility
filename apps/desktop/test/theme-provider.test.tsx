@@ -21,6 +21,11 @@ function settingsWithTheme(theme: AppSettings["general"]["theme"]): AppSettings 
   return settings;
 }
 
+function DimmingProbe() {
+  const { dimBookCoversInDarkMode } = useAppTheme();
+  return <output data-testid="dimming-probe">{String(dimBookCoversInDarkMode)}</output>;
+}
+
 describe("ThemeProvider", () => {
   const originalMatchMedia = window.matchMedia;
 
@@ -69,5 +74,21 @@ describe("ThemeProvider", () => {
     );
     expect(screen.getByTestId("theme-probe")).toHaveTextContent("dark:dark:dark:true");
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("exposes the dark-mode cover dimming preference, defaulting to enabled", () => {
+    const enabled = settingsWithTheme("dark");
+    const { rerender } = render(
+      <ThemeProvider settings={enabled}>{() => <DimmingProbe />}</ThemeProvider>,
+    );
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("true");
+
+    const disabled = structuredClone(enabled);
+    disabled.appearance.dimBookCoversInDarkMode = false;
+    rerender(<ThemeProvider settings={disabled}>{() => <DimmingProbe />}</ThemeProvider>);
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("false");
+
+    rerender(<ThemeProvider settings={null}>{() => <DimmingProbe />}</ThemeProvider>);
+    expect(screen.getByTestId("dimming-probe")).toHaveTextContent("true");
   });
 });

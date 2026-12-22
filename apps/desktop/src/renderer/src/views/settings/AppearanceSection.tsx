@@ -59,6 +59,14 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "theme",
   "color",
   "contrast",
+  "Dim book covers in Dark mode",
+  "Dim book covers",
+  "book covers",
+  "book cover",
+  "cover",
+  "covers",
+  "dim",
+  "dimming",
   "preview",
   "palette",
   "swatch",
@@ -646,6 +654,19 @@ export function AppearanceSection({
                       <Icon icon={Brush} size="sm" />
                     </IconButton>
                   </div>
+                </div>
+
+                <div data-testid="app-cover-dimming-row" className="flex items-center">
+                  <Checkbox
+                    id="app-cover-dimming"
+                    label="Dim book covers in Dark mode"
+                    checked={settings.appearance.dimBookCoversInDarkMode}
+                    onChange={(event) =>
+                      updateSettingsFireAndForget({
+                        appearance: { dimBookCoversInDarkMode: event.target.checked },
+                      })
+                    }
+                  />
                 </div>
 
                 {showAppThemeEditor ? (

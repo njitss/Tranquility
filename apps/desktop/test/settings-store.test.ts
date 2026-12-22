@@ -168,6 +168,7 @@ describe("SettingsStore", () => {
     expect(store.get().appearance).toEqual({
       appTheme: { activeCustomThemeId: null, customThemes: [] },
       readerTheme: { activeCustomThemeId: null, customThemes: [] },
+      dimBookCoversInDarkMode: true,
     });
 
     const listener = vi.fn();
@@ -208,7 +209,61 @@ describe("SettingsStore", () => {
     expect(updatedReader.appearance.readerTheme).toEqual(readerTheme);
 
     const reloaded = new SettingsStore({ storageDir: dir });
-    expect(reloaded.get().appearance).toEqual({ appTheme, readerTheme });
+    expect(reloaded.get().appearance).toEqual({
+      appTheme,
+      readerTheme,
+      dimBookCoversInDarkMode: true,
+    });
+  });
+
+  it("persists the dark-mode cover dimming preference and defaults legacy or malformed stored values safely", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().appearance.dimBookCoversInDarkMode).toBe(true);
+
+    store.update({ appearance: { dimBookCoversInDarkMode: false } });
+    store.update({
+      appearance: {
+        appTheme: { activeCustomThemeId: null, customThemes: [] },
+      },
+    });
+    expect(new SettingsStore({ storageDir: dir }).get().appearance.dimBookCoversInDarkMode).toBe(
+      false,
+    );
+
+    const legacyDir = makeTempDir();
+    writeFileSync(
+      join(legacyDir, "settings.json"),
+      JSON.stringify({
+        general: { theme: "dark" },
+        appearance: {
+          appTheme: { activeCustomThemeId: null, customThemes: [] },
+          readerTheme: { activeCustomThemeId: null, customThemes: [] },
+        },
+      }),
+      "utf-8",
+    );
+    const legacy = new SettingsStore({ storageDir: legacyDir });
+    expect(legacy.get().appearance.dimBookCoversInDarkMode).toBe(true);
+
+    const malformedDir = makeTempDir();
+    writeFileSync(
+      join(malformedDir, "settings.json"),
+      JSON.stringify({
+        appearance: {
+          appTheme: { activeCustomThemeId: null, customThemes: [] },
+          readerTheme: { activeCustomThemeId: null, customThemes: [] },
+          dimBookCoversInDarkMode: "no",
+        },
+      }),
+      "utf-8",
+    );
+    const malformed = new SettingsStore({ storageDir: malformedDir });
+    expect(malformed.get().appearance.dimBookCoversInDarkMode).toBe(true);
+    expect(
+      JSON.parse(readFileSync(join(malformedDir, "settings.json"), "utf-8")).appearance
+        .dimBookCoversInDarkMode,
+    ).toBe(true);
   });
 
   it("rejects invalid appearance updates without changing stored settings", () => {
@@ -296,7 +351,11 @@ describe("SettingsStore", () => {
       store.update({ appearance: { readerTheme: { activeCustomThemeId: null } } }),
     ).toThrow();
     expect(() => store.update({ appearance: { readerTheme: { customThemes: [] } } })).toThrow();
-    expect(store.get().appearance).toEqual({ appTheme, readerTheme });
+    expect(store.get().appearance).toEqual({
+      appTheme,
+      readerTheme,
+      dimBookCoversInDarkMode: true,
+    });
   });
 
   it("repairs invalid persisted appearance without quarantining unrelated settings", () => {
