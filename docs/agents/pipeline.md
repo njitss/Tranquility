@@ -21,7 +21,7 @@ Canonical reference for local hooks, CI, repository protections, security featur
 - Workflow-level permissions are `contents: read`. The `secret-scan` job additionally requests `pull-requests: read` to read pull request commits; PR comments are disabled.
 - Workflow concurrency is keyed by workflow and ref with cancellation enabled, so superseded runs stop.
 - Jobs:
-  - `verify` (macOS, 20-minute timeout): installs JS dependencies with `pnpm install --frozen-lockfile`, syncs Python dependencies with `uv sync --directory services/inference --locked`, runs `pnpm lint`, compiles the macOS helper, rebuilds Electron native dependencies, runs `pnpm typecheck`, `pnpm test`, and `pnpm test:e2e`.
+  - `verify` (Intel macOS `macos-15-intel`, 20-minute timeout): installs JS dependencies with `pnpm install --frozen-lockfile`, syncs Python dependencies with `uv sync --directory services/inference --locked`, runs `pnpm lint`, compiles the macOS helper, rebuilds Electron native dependencies, runs `pnpm typecheck`, `pnpm test`, and `pnpm test:e2e`. The Intel runner label avoids the constrained arm64 macOS GitHub-hosted runner pool; the helper compile remains an arm64 cross-compile smoke.
   - `secret-scan` (Ubuntu, 10-minute timeout): full-history checkout and `gitleaks/gitleaks-action` v3 with `GITLEAKS_ENABLE_COMMENTS: "false"`.
 - Required status check contexts are `verify` and `secret-scan`. The release workflow's `verify` job calls `ci.yml`, so both checks gate release builds.
 - Every remote action reference in `.github/workflows/ci.yml` and `.github/workflows/release.yml` is pinned to a full 40-character commit SHA with a version comment. Repository setting `sha_pinning_required` is enabled; `allowed_actions` remains `all`.
