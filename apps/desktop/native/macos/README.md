@@ -26,7 +26,7 @@ This compiles the single binary `native/macos/build/tranquility-macos-helper` wi
 
 In development (`electron-vite dev`), live macOS adapters resolve that path; the desktop `dev` script runs `scripts/ensure-macos-helper.cjs` first to rebuild the helper when the binary is missing or older than any Swift source/build script. Packaged macOS builds resolve `Contents/Resources/native/macos/tranquility-macos-helper`; `electron-builder.yml` includes the helper only under `mac.extraResources` (not for Windows/Linux) and its `beforePack` hook runs `native/macos/build-helper.sh` automatically before macOS packaging. Native dictation modes live in this same single compiled helper binary; there is no second helper binary, `mac.binaries` entry, separate helper bundle ID, or daemon.
 
-macOS CI runs `pnpm --filter @tranquility/desktop build:macos-helper` as a compile smoke on `macos-15-intel` so Swift, framework, and deployment-target regressions fail before merge. The smoke requires no TCC prompts, signing secrets, network, or real speech.
+macOS CI runs `pnpm --filter @tranquility/desktop build:macos-helper` as a compile smoke on `macos-26-intel` so Swift, framework, and deployment-target regressions fail before merge. The smoke requires no TCC prompts, signing secrets, network, or real speech.
 
 ## Signing and packaging (ad-hoc, no Developer ID)
 

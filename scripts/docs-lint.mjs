@@ -205,8 +205,8 @@ if (!releaseWorkflow.includes("Missing TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET re
 
 const ciWorkflow = read(".github/workflows/ci.yml");
 const ciLines = ciWorkflow.split(/\r?\n/);
-if (!ciLines.some((line) => line.trim() === "runs-on: macos-15-intel")) {
-  errors.push("ci.yml verify job must run on macos-15-intel");
+if (!ciLines.some((line) => line.trim() === "runs-on: macos-26-intel")) {
+  errors.push("ci.yml verify job must run on macos-26-intel");
 }
 const compileStep = workflowStep(ciLines, "Compile macOS helper");
 if (
