@@ -2,12 +2,12 @@ import { tokens } from "@tranquility/design-system";
 import { useEffect, useRef } from "react";
 import { useAppTheme } from "../../components/ThemeProvider.js";
 import { readRootRemPx, remTokenToPx } from "../../lib/canvas-surface.js";
+import { TAU, createSeededRandom } from "./heroes/hero-canvas.js";
 
 const HOME_LAYOUT = tokens.layout.home;
 const DOTS_PER_TILE = 190;
 const FIELD_SEED = 4219;
 const TILE_SEED_STRIDE = 104729;
-const TAU = Math.PI * 2;
 const STATIC_TIME_STEP = 0.48;
 
 interface InkDot {
@@ -35,14 +35,6 @@ interface PointerState {
   clientX: number;
   clientY: number;
   hasClient: boolean;
-}
-
-function createSeededRandom(seed: number): () => number {
-  let state = seed % 2147483647;
-  return () => {
-    state = (state * 16807) % 2147483647;
-    return (state - 1) / 2147483646;
-  };
 }
 
 function normalizedAnchorPoint(

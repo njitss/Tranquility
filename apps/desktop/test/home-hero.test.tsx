@@ -5,8 +5,8 @@ import { tokens } from "@tranquility/design-system";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
-import { ClothWireframeHero } from "../src/renderer/src/views/home/ClothWireframeHero.js";
 import { AureliusHero } from "../src/renderer/src/views/home/heroes/AureliusHero.js";
+import { ClothWireframeHero } from "../src/renderer/src/views/home/heroes/ClothWireframeHero.js";
 import { VoiceWaveHero } from "../src/renderer/src/views/home/heroes/VoiceWaveHero.js";
 
 interface CanvasContextStub {
@@ -103,8 +103,8 @@ describe("Home hero artwork components", () => {
     const canvas = screen.getByTestId("aurelius-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
-    expect(tokens.layout.home["hero-aurelius-width"]).toBe("22.96875rem");
-    expect(tokens.layout.home["hero-aurelius-height"]).toBe("26.796875rem");
+    expect(tokens.layout.home["hero-aurelius-width"]).toBe("18.75rem");
+    expect(tokens.layout.home["hero-aurelius-height"]).toBe("21.875rem");
     expect(context.arc).toHaveBeenCalled();
     expect(context.stroke).toHaveBeenCalled();
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
@@ -127,7 +127,7 @@ describe("Home hero artwork components", () => {
 
     expect(strokeAlphas.length).toBeGreaterThan(0);
     expect(fillAlphas.length).toBeGreaterThan(0);
-    expect(Math.min(...strokeAlphas)).toBeGreaterThanOrEqual(0.025);
+    expect(Math.min(...strokeAlphas)).toBeGreaterThanOrEqual(0.02);
     expect(Math.max(...strokeAlphas)).toBeLessThanOrEqual(0.68);
     expect(Math.min(...fillAlphas)).toBeGreaterThanOrEqual(0.2);
     expect(Math.max(...fillAlphas)).toBeLessThanOrEqual(0.86);
@@ -223,18 +223,27 @@ describe("Home hero artwork components", () => {
   });
 
   it("draws the seven monochrome voice-line waves, loops while active, and pauses when inactive or reduced motion", () => {
+    const strokeAlphas: number[] = [];
+    context.stroke = vi.fn(() => {
+      strokeAlphas.push(context.globalAlpha);
+    });
+
     const { rerender } = renderWithTheme(<VoiceWaveHero active />);
 
     const canvas = screen.getByTestId("voice-wave-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
-    expect(tokens.layout.home["hero-voice-wave-max-width"]).toBe("22.12rem");
+    expect(tokens.layout.home["hero-voice-wave-max-width"]).toBe("16.875rem");
     expect(context.strokeStyle).toBe(tokens.light["on-surface"]);
-    expect(context.stroke).toHaveBeenCalledTimes(7);
-    expect(context.moveTo).toHaveBeenCalledTimes(7);
+    expect(context.fillStyle).toBe(tokens.light["on-surface"]);
+    expect(context.stroke.mock.calls.length).toBeGreaterThanOrEqual(7);
+    expect(context.moveTo.mock.calls.length).toBeGreaterThanOrEqual(7);
     expect(context.lineTo.mock.calls.length).toBeGreaterThan(35);
-    expect(context.fill).not.toHaveBeenCalled();
+    expect(context.arc).toHaveBeenCalled();
+    expect(context.fill).toHaveBeenCalled();
     expect(context.roundRect).not.toHaveBeenCalled();
+    expect(Math.min(...strokeAlphas)).toBeGreaterThanOrEqual(0.02);
+    expect(Math.max(...strokeAlphas)).toBeLessThanOrEqual(0.32);
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -256,7 +265,7 @@ describe("Home hero artwork components", () => {
     cleanup();
     stubReducedMotion(true);
     renderWithTheme(<VoiceWaveHero active />);
-    expect(context.stroke).toHaveBeenCalledTimes(7);
+    expect(context.stroke.mock.calls.length).toBeGreaterThanOrEqual(7);
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
   });
 

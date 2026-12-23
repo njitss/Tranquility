@@ -1,6 +1,6 @@
 import { cn } from "@tranquility/design-system";
-import { ClothWireframeHero } from "../ClothWireframeHero.js";
 import { AureliusHero } from "./AureliusHero.js";
+import { ClothWireframeHero } from "./ClothWireframeHero.js";
 import { VoiceWaveHero } from "./VoiceWaveHero.js";
 
 export type HomeHeroId = "hankies" | "voice-design" | "aurelius-ai";

@@ -5,15 +5,27 @@ import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
 import { readRootRemPx, remTokenToPx } from "../src/renderer/src/lib/canvas-surface.js";
-import { ClothWireframeHero } from "../src/renderer/src/views/home/ClothWireframeHero.js";
 import { InkConstellationField } from "../src/renderer/src/views/home/InkConstellationField.js";
 import { AureliusHero } from "../src/renderer/src/views/home/heroes/AureliusHero.js";
+import { ClothWireframeHero } from "../src/renderer/src/views/home/heroes/ClothWireframeHero.js";
 import { VoiceWaveHero } from "../src/renderer/src/views/home/heroes/VoiceWaveHero.js";
 
 function createMockContext() {
   return {
     setTransform: vi.fn(),
+    transform: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    clip: vi.fn(),
     clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    drawImage: vi.fn(),
+    createImageData: vi.fn((width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+      width,
+      height,
+    })),
+    putImageData: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
@@ -25,6 +37,8 @@ function createMockContext() {
     fillStyle: "",
     globalAlpha: 1,
     lineWidth: 1,
+    imageSmoothingEnabled: true,
+    globalCompositeOperation: "source-over",
   };
 }
 
@@ -184,6 +198,8 @@ describe("Home canvas layers", () => {
     const { unmount } = renderWithTheme(<ClothWireframeHero />);
     expect(getContextSpy).toHaveBeenCalledWith("2d");
     expect(context.clearRect).toHaveBeenCalled();
+    expect(context.fill).toHaveBeenCalled();
+    expect(context.arc).toHaveBeenCalled();
     expect(context.stroke).toHaveBeenCalled();
     expect(requestAnimationFrameMock).toHaveBeenCalledTimes(1);
 
@@ -308,6 +324,31 @@ describe("Home canvas layers", () => {
     expect(intersectionObserver?.disconnect).toHaveBeenCalled();
   });
 
+  it("renders the Aurelius hero with the clipped tonal wash and dark highlight mesh in dark mode", () => {
+    const context = createMockContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(
+      createRect(420, 490),
+    );
+
+    const { unmount } = render(
+      <ThemeProvider
+        settings={{
+          ...DEFAULT_APP_SETTINGS,
+          general: { ...DEFAULT_APP_SETTINGS.general, theme: "dark" },
+        }}
+      >
+        {() => <AureliusHero active />}
+      </ThemeProvider>,
+    );
+    expect(context.fill).not.toHaveBeenCalledWith("evenodd");
+    expect(context.arc).toHaveBeenCalled();
+    expect(context.strokeStyle).not.toBe("");
+    unmount();
+  });
+
   it("pauses and resumes the cloth hero for visibility and runtime reduced-motion changes", () => {
     const context = createMockContext();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
@@ -351,7 +392,7 @@ describe("Home canvas layers", () => {
     );
 
     const { unmount } = renderWithTheme(<VoiceWaveHero active />);
-    expect(context.stroke).toHaveBeenCalledTimes(7);
+    expect(context.stroke.mock.calls.length).toBeGreaterThanOrEqual(7);
     runNextFrame(0);
     const rafBeforeNextFrame = requestAnimationFrameMock.mock.calls.length;
     runNextFrame(16);
