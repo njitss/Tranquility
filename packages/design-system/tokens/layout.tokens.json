@@ -230,19 +230,13 @@
         "$value": "37.5rem"
       },
       "hero-aurelius-width": {
-        "$value": "22.96875rem"
+        "$value": "18.75rem"
       },
       "hero-aurelius-height": {
-        "$value": "26.796875rem"
+        "$value": "21.875rem"
       },
       "hero-voice-wave-max-width": {
-        "$value": "22.12rem"
-      },
-      "hero-line-width": {
-        "$value": "0.75"
-      },
-      "hero-line-opacity": {
-        "$value": "0.35"
+        "$value": "16.875rem"
       },
       "dot-field-height": {
         "$value": "29.6875rem"
